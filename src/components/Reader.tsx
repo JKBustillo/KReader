@@ -167,8 +167,8 @@ function Reader({
       if (cascadeMode || webtoonMode) {
         const target = images[pageIndex];
         if (target) {
-          // getBoundingClientRect returns the *visual* (transformed) bounds, so this
-          // accounts for the scale applied to the inner content. Using offsetTop here
+          // getBoundingClientRect returns the *visual* (zoomed) bounds, so this
+          // accounts for the zoom applied to the inner content. Using offsetTop here
           // would drift by a factor of zoom (page 14 lands on ~page 10 at zoom 1.4).
           // Instant scroll prevents the cascade observer (which mounts on next frame)
           // from snapping to whatever page is mid-animation.
@@ -363,7 +363,7 @@ function Reader({
     <div
       ref={containerRef}
       tabIndex={-1}
-      className={`outline-none flex justify-center ${isTallerThanViewport || cascadeMode || webtoonMode ? "items-start" : "items-center"} bg-[var(--reader-bg)] text-[var(--text-primary)] h-screen overflow-auto`}
+      className={`outline-none flex justify-center-safe ${isTallerThanViewport || cascadeMode || webtoonMode ? "items-start" : "items-center"} bg-[var(--reader-bg)] text-[var(--text-primary)] h-screen overflow-auto`}
       style={{ scrollBehavior: "smooth" }}
     >
       {loaded && (
@@ -372,9 +372,15 @@ function Reader({
           className={`flex ${flexDirection} justify-center items-center`}
           style={{
             gap: webtoonMode ? "0" : showGap ? "1rem" : "0",
-            transform: `scale(${zoom})`,
-            transformOrigin: isTallerThanViewport || cascadeMode || webtoonMode ? "center top" : "center",
-            transition: cascadeMode || webtoonMode ? "none" : "transform 0.2s ease-in-out",
+            // A transform leaves the layout box unscaled, so a zoomed-out strip would
+            // keep scrolling into empty space; CSS zoom resizes the scroll area too.
+            ...(cascadeMode || webtoonMode
+              ? { zoom }
+              : {
+                  transform: `scale(${zoom})`,
+                  transformOrigin: isTallerThanViewport ? "center top" : "center",
+                  transition: "transform 0.2s ease-in-out",
+                }),
             visibility: positioned ? undefined : "hidden",
           }}
         >
