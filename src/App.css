@@ -154,8 +154,8 @@ button {
 }
 
 html:not([data-theme="light"]) ::-webkit-scrollbar {
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
 }
 html:not([data-theme="light"]) ::-webkit-scrollbar-track,
 html:not([data-theme="light"]) ::-webkit-scrollbar-corner {
