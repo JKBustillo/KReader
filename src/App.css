@@ -149,6 +149,28 @@ button {
   --color-selection:           var(--accent);
   --color-selection-bg:        var(--glow-soft);
   --color-danger:              #fb3b3b;
+  --scrollbar-thumb:           #272b36;
+  --scrollbar-thumb-hover:     #353a48;
+}
+
+html:not([data-theme="light"]) ::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+html:not([data-theme="light"]) ::-webkit-scrollbar-track,
+html:not([data-theme="light"]) ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+html:not([data-theme="light"]) ::-webkit-scrollbar-button {
+  display: none;
+}
+html:not([data-theme="light"]) ::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb) padding-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+html:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover) padding-box;
 }
 
 /* === Tema claro === */
