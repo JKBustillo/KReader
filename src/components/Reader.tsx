@@ -44,7 +44,6 @@ function Reader({
   const [rtl, setRtl] = useState(false);
   const [showGap, setShowGap] = useState(true);
   const [showMoreInfo, setShowMoreInfo] = useState(false);
-  const [isTallerThanViewport, setIsTallerThanViewport] = useState(false);
 
   const applyStyle = useCallback((saved: ImageReaderStyle) => {
     setWebtoonMode(saved.webtoon);
@@ -262,30 +261,6 @@ function Reader({
     }
   }, [pageIndex, pages, doublePage, cascadeMode, webtoonMode]);
 
-  const checkHeight = useCallback((zoom: number) => {
-    if (contentRef.current) {
-      const contentHeight = contentRef.current.offsetHeight * zoom;
-      setIsTallerThanViewport(contentHeight > window.innerHeight);
-    }
-  }, []);
-
-  // Recompute whether the (zoomed) page exceeds the viewport on every page or zoom
-  // change, waiting for the image to load (offsetHeight is unreliable before then).
-  // Without this the flag stays set for the previous, taller page, so navigating to
-  // a shorter page keeps it glued to the top (items-start) instead of centering.
-  useEffect(() => {
-    if (cascadeMode || webtoonMode) return;
-    const img = contentRef.current?.querySelector("img");
-    if (!img) return;
-    if (img.complete) {
-      checkHeight(zoom);
-      return;
-    }
-    const onLoad = () => checkHeight(zoom);
-    img.addEventListener("load", onLoad, { once: true });
-    return () => img.removeEventListener("load", onLoad);
-  }, [pageIndex, zoom, pages, doublePage, cascadeMode, webtoonMode, checkHeight]);
-
   useReaderShortcuts({
     containerRef,
     overlayTimerRef,
@@ -321,7 +296,15 @@ function Reader({
     let isThrottled = false;
 
     const handleWheel = (e: WheelEvent) => {
-      if (!container || isThrottled || cascadeMode || webtoonMode) return;
+      if (!container || isThrottled) return;
+      if (cascadeMode || webtoonMode) {
+        // A strip zoomed out to fit the window can't scroll, so the bottom check that
+        // completes the file never runs; the wheel stands in for that scroll.
+        if (container.scrollHeight <= container.clientHeight && e.deltaY !== 0) {
+          setPageIndex(e.deltaY > 0 ? pages.length - 1 : 0);
+        }
+        return;
+      }
 
       if (e.deltaY > 0) {
         if (isAtBottom(container)) {
@@ -351,7 +334,7 @@ function Reader({
     container.addEventListener("wheel", handleWheel, { passive: true });
 
     return () => container.removeEventListener("wheel", handleWheel);
-  }, [nextPage, prevPage, cascadeMode, webtoonMode]);
+  }, [nextPage, prevPage, cascadeMode, webtoonMode, setPageIndex, pages.length]);
 
   const flexDirection = cascadeMode || webtoonMode
     ? "flex-col"
@@ -363,7 +346,7 @@ function Reader({
     <div
       ref={containerRef}
       tabIndex={-1}
-      className={`outline-none flex justify-center-safe ${isTallerThanViewport || cascadeMode || webtoonMode ? "items-start" : "items-center"} bg-[var(--reader-bg)] text-[var(--text-primary)] h-screen overflow-auto`}
+      className={`outline-none flex justify-center-safe ${cascadeMode || webtoonMode ? "items-start" : "items-center-safe"} bg-[var(--reader-bg)] text-[var(--text-primary)] h-screen overflow-auto`}
       style={{ scrollBehavior: "smooth" }}
     >
       {loaded && (
@@ -372,15 +355,10 @@ function Reader({
           className={`flex ${flexDirection} justify-center items-center`}
           style={{
             gap: webtoonMode ? "0" : showGap ? "1rem" : "0",
-            // A transform leaves the layout box unscaled, so a zoomed-out strip would
-            // keep scrolling into empty space; CSS zoom resizes the scroll area too.
-            ...(cascadeMode || webtoonMode
-              ? { zoom }
-              : {
-                  transform: `scale(${zoom})`,
-                  transformOrigin: isTallerThanViewport ? "center top" : "center",
-                  transition: "transform 0.2s ease-in-out",
-                }),
+            // CSS zoom instead of a transform: a transform leaves the layout box unscaled,
+            // so the scroll area wouldn't match what's on screen.
+            zoom,
+            transition: cascadeMode || webtoonMode ? "none" : "zoom 0.2s ease-in-out",
             visibility: positioned ? undefined : "hidden",
           }}
         >
