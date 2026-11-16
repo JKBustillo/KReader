@@ -25,7 +25,7 @@ It reads comic archives, PDFs, EPUB e-books, and standalone images, and includes
 - **Bookmarks** — toggle bookmarks per page and jump between them; persisted per file.
 - **Reading progress** — remembers the last page for each file. Files opened from a library also reopen with the view style you last used in that library (single/double page, cascade or webtoon, zoom, reading direction and page gap; PDFs keep their own cascade and zoom), so a manga library can stay paged while a webtoon library always opens in webtoon mode. Files opened from elsewhere remember their cascade mode per file.
 - **Sibling navigation** — jump to the previous/next comic in the same folder without leaving the reader. Every file you open shows its name briefly at the top, so you always know which one just loaded.
-- **Zoom** — scale content between 50% and 300%.
+- **Zoom** — scale content between 20% and 300%.
 - **RTL support** — right-to-left reading direction for manga.
 - **Fullscreen** — toggle with a key or by double-clicking anywhere.
 - **Recent files** — keeps a list of the last 10 opened files for quick access.

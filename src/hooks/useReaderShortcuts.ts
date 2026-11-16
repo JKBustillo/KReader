@@ -10,7 +10,7 @@ import { usePageScroll } from "./usePageScroll";
 
 // Zoom clamps for the image reader (distinct from the PDF reader's range).
 const ZOOM_STEP = 0.1;
-const ZOOM_MIN = 0.5;
+const ZOOM_MIN = 0.2;
 const ZOOM_MAX = 3;
 
 type Params = {

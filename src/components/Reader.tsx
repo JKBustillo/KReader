@@ -385,7 +385,7 @@ function Reader({
               alt={`Page ${i + 1}`}
               className={
                 webtoonMode
-                  ? "w-auto max-w-[90vw] object-contain"
+                  ? "w-auto max-w-[60vw] object-contain"
                   : cascadeMode
                     ? "w-auto max-w-[95vw] max-h-[95vh] object-contain shadow-md"
                     : "max-h-screen object-contain shadow-md"
