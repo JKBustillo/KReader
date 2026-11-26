@@ -117,6 +117,7 @@ function AniListSeriesPanel({
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   // Held in refs so new parent callbacks don't refetch or re-subscribe.
   const onLinkChangedRef = useRef(onLinkChanged);
@@ -190,12 +191,16 @@ function AniListSeriesPanel({
     if (!data || !dirty) return;
     setSaving(true);
     setSaveError(false);
+    // Untouched, the form takes the saved entry from SERIES_LINK_UPDATED_EVENT (incl. a status AniList filled in).
+    touchedRef.current = false;
     try {
       await saveSeriesEdit(folderName, data.link, edit);
-      onClose();
+      setSaved(true);
     } catch (err) {
       console.error("[anilist save]", err);
+      touchedRef.current = true;
       setSaveError(true);
+    } finally {
       setSaving(false);
     }
   };
@@ -216,6 +221,7 @@ function AniListSeriesPanel({
   const loading = !data && !loadError;
   const update = (patch: Partial<Form>) => {
     touchedRef.current = true;
+    setSaved(false);
     setForm((f) => (f ? { ...f, ...patch } : f));
   };
   const retry = () => {
@@ -444,7 +450,7 @@ function AniListSeriesPanel({
             disabled={!dirty || saving || reloading}
             onClick={() => { handleSave().catch(console.error); }}
           >
-            {t(saving ? "anilist.saving" : "anilist.save")}
+            {t(saving ? "anilist.saving" : saved && !dirty ? "anilist.saved" : "anilist.save")}
           </Button>
         </div>
         <div className="flex gap-2">
