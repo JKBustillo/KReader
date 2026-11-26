@@ -223,6 +223,8 @@
     "volumesLabel": "Tomos",
     "scoreLabel": "Nota",
     "clearScore": "Quitar nota",
+    "privateLabel": "Privada",
+    "privateHint": "Oculta esta serie de tu perfil y tu lista públicos en AniList",
     "relink": "Cambiar vínculo",
     "save": "Guardar",
     "saving": "Guardando…",

@@ -111,7 +111,7 @@ src/
                                   before renders complete from the cache (getCachedSeriesPanel) and refreshes silently;
                                   only a never-fetched one shows a spinner + skeletons. Stays mounted while reading, so it also
                                   follows SERIES_LINK_UPDATED_EVENT (fired by updateSeriesLink) to show sync/undo writes for its folder. Cover (click: extraLarge lightbox portaled to body, since the slide-in animation's kept transform would otherwise contain it; Escape closes only it, caught in the capture phase), format/year/totals, genres, plain-text
-                                  synopsis, "Open on AniList", and a form for status/chapters/volumes/score (score control
+                                  synopsis, "Open on AniList", and a form for status/chapters/volumes/score/private (score control
                                   follows the account's format, see anilistScore.ts). Save sends only the changed fields.
                                   Shows the cached link with a notice when AniList can't be reached. Opened from the AL
                                   badge or the ContextMenu "View on AniList…" item.

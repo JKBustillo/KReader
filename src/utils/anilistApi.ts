@@ -23,6 +23,8 @@ export type MediaListEntry = {
   progressVolumes: number;
   /** Always the raw 0-100 value (0 = unscored), whatever the account's score format. */
   score: number;
+  /** Hidden from the viewer's public profile and list. */
+  private: boolean;
 };
 
 /** Fields to change on a list entry; omitted fields are left as they are on AniList. */
@@ -177,7 +179,7 @@ export async function searchManga(search: string): Promise<MediaSearchResult[]> 
 }
 
 // score(format: POINT_100) reads the raw value, so KReader never converts between formats on read.
-const ENTRY_FIELDS = "id status progress progressVolumes score(format: POINT_100)";
+const ENTRY_FIELDS = "id status progress progressVolumes score(format: POINT_100) private";
 
 const MEDIA_PROGRESS_QUERY = `query ($id: Int) {
   Media(id: $id) {
@@ -258,8 +260,8 @@ export async function getSeriesDetails(mediaId: number): Promise<SeriesDetails> 
   };
 }
 
-const SAVE_ENTRY_MUTATION = `mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $progressVolumes: Int, $scoreRaw: Int) {
-  SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, progressVolumes: $progressVolumes, scoreRaw: $scoreRaw) {
+const SAVE_ENTRY_MUTATION = `mutation ($mediaId: Int, $status: MediaListStatus, $progress: Int, $progressVolumes: Int, $scoreRaw: Int, $private: Boolean) {
+  SaveMediaListEntry(mediaId: $mediaId, status: $status, progress: $progress, progressVolumes: $progressVolumes, scoreRaw: $scoreRaw, private: $private) {
     ${ENTRY_FIELDS}
   }
 }`;

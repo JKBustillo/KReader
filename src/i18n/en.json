@@ -223,6 +223,8 @@
     "volumesLabel": "Volumes",
     "scoreLabel": "Score",
     "clearScore": "Clear score",
+    "privateLabel": "Private",
+    "privateHint": "Hide this series from your public AniList profile and list",
     "relink": "Change link",
     "save": "Save",
     "saving": "Saving…",

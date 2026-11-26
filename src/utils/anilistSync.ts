@@ -297,7 +297,7 @@ const NEW_ENTRY_STATUS: MediaListStatus = "CURRENT";
 const UNSAVED_ENTRY_ID = 0;
 
 function applyEdit(entry: MediaListEntry | null, edit: MediaListEdit): MediaListEntry {
-  const base = entry ?? { id: UNSAVED_ENTRY_ID, status: NEW_ENTRY_STATUS, progress: 0, progressVolumes: 0, score: 0 };
+  const base = entry ?? { id: UNSAVED_ENTRY_ID, status: NEW_ENTRY_STATUS, progress: 0, progressVolumes: 0, score: 0, private: false };
   return { ...base, ...edit };
 }
 

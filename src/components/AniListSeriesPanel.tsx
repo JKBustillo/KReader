@@ -9,15 +9,15 @@ import { SERIES_LINK_UPDATED_EVENT, type SeriesLink, type SeriesLinkUpdate } fro
 import Button from "./Button";
 import Spinner from "./Spinner";
 
-type Form = { status: MediaListStatus | null; progress: number; progressVolumes: number; score: number };
+type Form = { status: MediaListStatus | null; progress: number; progressVolumes: number; score: number; private: boolean };
 
 const INPUT_CLASS = "w-20 px-2 py-1 text-sm rounded outline-none";
 const INPUT_STYLE = { background: "var(--bg-tab-active)", color: "var(--text-primary)", border: "1px solid var(--border-nav)" };
 const SKELETON_STYLE = { background: "var(--bg-tab-active)" };
 // Same dim as Modal's backdrop, for the expanded cover.
 const COVER_BACKDROP_COLOR = "rgba(0,0,0,0.62)";
-// Form rows shown as placeholders while AniList answers (status, chapters, volumes, score).
-const SKELETON_FORM_ROWS = 4;
+// Form rows shown as placeholders while AniList answers (status, chapters, volumes, score, private).
+const SKELETON_FORM_ROWS = 5;
 
 function formFrom(link: SeriesLink): Form {
   const entry = link.entry ?? null;
@@ -26,6 +26,7 @@ function formFrom(link: SeriesLink): Form {
     progress: entry?.progress ?? 0,
     progressVolumes: entry?.progressVolumes ?? 0,
     score: entry?.score ?? NO_SCORE,
+    private: entry?.private ?? false,
   };
 }
 
@@ -36,6 +37,7 @@ function changedFields(form: Form, original: Form): MediaListEdit {
   if (form.progress !== original.progress) edit.progress = form.progress;
   if (form.progressVolumes !== original.progressVolumes) edit.progressVolumes = form.progressVolumes;
   if (form.score !== original.score) edit.score = form.score;
+  if (form.private !== original.private) edit.private = form.private;
   return edit;
 }
 
@@ -407,6 +409,22 @@ function AniListSeriesPanel({
                 </button>
               )}
             </span>
+
+            <label htmlFor="anilist-private">{t("anilist.privateLabel")}</label>
+            <button
+              id="anilist-private"
+              role="switch"
+              aria-checked={form.private}
+              title={t("anilist.privateHint")}
+              onClick={() => update({ private: !form.private })}
+              className="justify-self-start w-9 h-5 rounded-full relative transition-colors"
+              style={{ background: form.private ? "var(--color-selection)" : "var(--border-nav)" }}
+            >
+              <span
+                className="absolute top-0.5 w-4 h-4 rounded-full transition-[left]"
+                style={{ background: "#fff", left: form.private ? "calc(100% - 1.125rem)" : "0.125rem" }}
+              />
+            </button>
           </div>
         )}
 
