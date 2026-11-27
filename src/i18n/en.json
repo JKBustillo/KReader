@@ -137,6 +137,8 @@
     "data": "Data",
     "progressBar": "Reading progress",
     "pageCount": "Page count on card",
+    "reader": "Reader",
+    "readerPageBar": "Page bar",
     "favoritesRespectFolders": "Favorites respect folder filter",
     "showMissingFiles": "Show files not found on disk",
     "autoBackup": "Automatic backup",
@@ -151,6 +153,7 @@
     "importCancel": "Cancel"
   },
   "reader": {
+    "pageBar": "Pages",
     "page": "Page",
     "of": "/",
     "zoom": "Zoom",

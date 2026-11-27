@@ -19,6 +19,7 @@ It reads comic archives, PDFs, EPUB e-books, and standalone images, and includes
 ### Reader
 
 - **Multiple view modes** — single page, double page, cascade (all pages scrollable vertically, height-capped), and webtoon (continuous vertical scroll, no gaps).
+- **Page bar** — a thin line on the left edge of the comic reader with one segment per page (read, current, pending, and bookmarks). Hover it to widen it and see the page number; click to jump there. It can be turned off in settings.
 - **Large files** — comics and PDFs are streamed page by page instead of being loaded whole, so multi-gigabyte files open (and stay open) without running the app out of memory.
 - **PDF cascade** — PDFs also support cascade mode (`C`): continuous vertical scroll that renders pages on demand to keep memory bounded, with selectable text on each page.
 - **EPUB reading** — reflowable e-books with a chapter table of contents (`T`), adjustable font size (`+` / `−`, remembered between books), an optional double-page spread on wide windows (`D`, also remembered), and the book styled to match the app's light/dark theme. Your reading position is remembered and the book-wide progress is cached so reopening is instant; pin the progress indicator with `P`, and click it to cycle between overall percent, pages within the current chapter (which grow/shrink with the font size), and a stable book-wide page count.

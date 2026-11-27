@@ -129,6 +129,19 @@ export async function saveShowPageCount(value: boolean): Promise<void> {
   await store.save();
 }
 
+const KEY_SHOW_READER_PAGE_BAR = "reader-page-bar";
+
+export async function getShowReaderPageBar(): Promise<boolean> {
+  const store = await getStore();
+  return (await store.get<boolean>(KEY_SHOW_READER_PAGE_BAR)) ?? true;
+}
+
+export async function saveShowReaderPageBar(value: boolean): Promise<void> {
+  const store = await getStore();
+  await store.set(KEY_SHOW_READER_PAGE_BAR, value);
+  await store.save();
+}
+
 const KEY_AUTO_BACKUP = "auto-backup";
 
 export async function getAutoBackup(): Promise<boolean> {

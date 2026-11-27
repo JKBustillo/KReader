@@ -11,6 +11,7 @@ import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
 import { ACTIVE_PAGE_ROOT_MARGIN, isAtBottom, isAtTop, WHEEL_THROTTLE_MS } from "../utils/scroll";
 import ReaderOverlay from "./ReaderOverlay";
+import PageProgressBar, { PAGE_BAR_ATTR } from "./PageProgressBar";
 
 // How many screens' worth of pages to fetch on each side of the current one.
 // Pages are URLs the webview caches (see PAGE_CACHE_CONTROL in lib.rs), so
@@ -25,6 +26,7 @@ function Reader({
   pageNames,
   onLastPage,
   libraryId,
+  showPageBar,
 }: {
   pages: string[];
   onClose: () => void;
@@ -34,6 +36,7 @@ function Reader({
   onLastPage?: () => void;
   /** Library the file was opened from; its reader style is restored and kept up to date. */
   libraryId: string | null;
+  showPageBar: boolean;
 }) {
   const { pageIndex, setPageIndex, cascadeMode, setCascadeMode, bookmarks, setBookmarks, loaded: progressLoaded } =
     useReadingProgress(filePath, startPage, libraryId === null);
@@ -303,6 +306,10 @@ function Reader({
         if (container.scrollHeight <= container.clientHeight && e.deltaY !== 0) {
           setPageIndex(e.deltaY > 0 ? pages.length - 1 : 0);
         }
+        // The page bar is position: fixed, so the browser scrolls the viewport under it, not this container.
+        if (e.target instanceof Element && e.target.closest(`[${PAGE_BAR_ATTR}]`)) {
+          container.scrollBy({ top: e.deltaY });
+        }
         return;
       }
 
@@ -378,6 +385,16 @@ function Reader({
             />
           ))}
         </div>
+      )}
+
+      {showPageBar && loaded && pages.length > 0 && (
+        <PageProgressBar
+          pageCount={pages.length}
+          pageIndex={pageIndex}
+          spread={doublePage && !cascadeMode && !webtoonMode ? 2 : 1}
+          bookmarks={bookmarks}
+          onSelect={setPageIndex}
+        />
       )}
 
       <ReaderOverlay

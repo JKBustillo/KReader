@@ -137,6 +137,8 @@
     "data": "Datos",
     "progressBar": "Progreso de lectura",
     "pageCount": "Páginas en card",
+    "reader": "Lector",
+    "readerPageBar": "Barra de páginas",
     "favoritesRespectFolders": "Favoritos respetan filtro de carpeta",
     "showMissingFiles": "Mostrar archivos no encontrados",
     "autoBackup": "Backup automático",
@@ -151,6 +153,7 @@
     "importCancel": "Cancelar"
   },
   "reader": {
+    "pageBar": "Páginas",
     "page": "Página",
     "of": "/",
     "zoom": "Zoom",

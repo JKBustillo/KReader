@@ -63,6 +63,8 @@ function SettingsModal({
   onToggleProgressBar,
   showPageCount,
   onTogglePageCount,
+  showReaderPageBar,
+  onToggleReaderPageBar,
   autoBackup,
   onToggleAutoBackup,
   keepDataOnRemove,
@@ -85,6 +87,8 @@ function SettingsModal({
   onToggleProgressBar: () => void;
   showPageCount: boolean;
   onTogglePageCount: () => void;
+  showReaderPageBar: boolean;
+  onToggleReaderPageBar: () => void;
   autoBackup: boolean;
   onToggleAutoBackup: () => void;
   keepDataOnRemove: boolean;
@@ -232,6 +236,18 @@ function SettingsModal({
             >
               EN
             </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-muted)" }}>
+            {t("settings.reader")}
+          </p>
+          <div
+            className="flex flex-col gap-2.5 rounded-lg p-3"
+            style={{ background: "var(--bg-tab-active)", border: "1px solid var(--border-nav)" }}
+          >
+            <ToggleRow label={t("settings.readerPageBar")} active={showReaderPageBar} onToggle={onToggleReaderPageBar} />
           </div>
         </div>
 

@@ -16,7 +16,7 @@ import Button from "./components/Button";
 import { getRecentFiles, saveRecentFiles, addRecentFile } from "./utils/recentFiles";
 import { applyTheme, getTheme, type Theme } from "./utils/theme";
 import { applyAccent, getAccent, type AccentId } from "./utils/accent";
-import { getLastAppView, saveLastAppView, getShowProgressBar, saveShowProgressBar, getShowPageCount, saveShowPageCount, getAutoBackup, saveAutoBackup, getKeepDataOnRemove, saveKeepDataOnRemove, getFavoritesRespectFolders, saveFavoritesRespectFolders, getShowMissingFiles, saveShowMissingFiles } from "./utils/settingsStore";
+import { getLastAppView, saveLastAppView, getShowProgressBar, saveShowProgressBar, getShowPageCount, saveShowPageCount, getShowReaderPageBar, saveShowReaderPageBar, getAutoBackup, saveAutoBackup, getKeepDataOnRemove, saveKeepDataOnRemove, getFavoritesRespectFolders, saveFavoritesRespectFolders, getShowMissingFiles, saveShowMissingFiles } from "./utils/settingsStore";
 import { runAutoBackupIfDue } from "./utils/backup";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { basename } from "./utils/folderUtils";
@@ -57,6 +57,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showProgressBar, setShowProgressBar] = useState(false);
   const [showPageCount, setShowPageCount] = useState(false);
+  const [showReaderPageBar, setShowReaderPageBar] = useState(true);
   const [autoBackup, setAutoBackup] = useState(false);
   const [keepDataOnRemove, setKeepDataOnRemove] = useState(true);
   const [favoritesRespectFolders, setFavoritesRespectFolders] = useState(false);
@@ -112,6 +113,7 @@ function App() {
     getRecentFiles().then(setRecentFiles);
     getShowProgressBar().then(setShowProgressBar);
     getShowPageCount().then(setShowPageCount);
+    getShowReaderPageBar().then(setShowReaderPageBar);
     getAutoBackup().then(setAutoBackup);
     getKeepDataOnRemove().then(setKeepDataOnRemove);
     getFavoritesRespectFolders().then(setFavoritesRespectFolders);
@@ -159,6 +161,14 @@ function App() {
     setShowPageCount((prev) => {
       const next = !prev;
       saveShowPageCount(next).catch(console.error);
+      return next;
+    });
+  }, []);
+
+  const handleToggleReaderPageBar = useCallback(() => {
+    setShowReaderPageBar((prev) => {
+      const next = !prev;
+      saveShowReaderPageBar(next).catch(console.error);
       return next;
     });
   }, []);
@@ -506,7 +516,7 @@ function App() {
         <EPUBReader data={epubData} filePath={currentPath} theme={theme} onClose={handleClose} onLastPage={handleLastPage} onPagesLoaded={handlePagesLoaded} />
       )}
       {view === "reader" && pdfSrc === null && pages.length > 0 && (
-        <Reader pages={pages} onClose={handleClose} filePath={currentPath} libraryId={readerLibraryId} startPage={startPage} pageNames={pageNames} onLastPage={handleLastPage} />
+        <Reader pages={pages} onClose={handleClose} filePath={currentPath} libraryId={readerLibraryId} startPage={startPage} pageNames={pageNames} onLastPage={handleLastPage} showPageBar={showReaderPageBar} />
       )}
 
       {view === "reader" && !loading && currentPath && (
@@ -535,6 +545,8 @@ function App() {
         onToggleProgressBar={handleToggleProgressBar}
         showPageCount={showPageCount}
         onTogglePageCount={handleTogglePageCount}
+        showReaderPageBar={showReaderPageBar}
+        onToggleReaderPageBar={handleToggleReaderPageBar}
         autoBackup={autoBackup}
         onToggleAutoBackup={handleToggleAutoBackup}
         keepDataOnRemove={keepDataOnRemove}

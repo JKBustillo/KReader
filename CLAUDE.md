@@ -70,6 +70,11 @@ src/
                                   the relocated event's `displayed` (font-reactive; re-read ~400ms after a
                                   font change since epubjs doesn't re-report location on reflow).
     ReaderOverlay.tsx           Floating shortcuts panel + page info indicator
+    PageProgressBar.tsx         Reader's left-edge page strip (comics only, `reader-page-bar` setting): one segment per page
+                                  (read / current spread / pending, bookmark notches), a 3px line that widens on hover with
+                                  the page number; click jumps. Hit-testing is by pointer height, not per segment, so it works
+                                  at 600+ pages. It's position: fixed, so Reader's wheel handler forwards the wheel over it
+                                  (PAGE_BAR_ATTR) to the container in cascade/webtoon.
     NavBar.tsx                  Top nav: home/library toggle + botón engranaje (abre SettingsModal)
     LibraryView.tsx             Main library UI: scan, filter (tags + folders), sort, view mode,
                                   ambiguous-file resolution, tag editor modal, rename-file modal
@@ -276,6 +281,7 @@ fetches only pay off because the responses are cacheable.
   - `show-missing-files` — boolean, list entries whose file is gone from disk (marked not found, purgeable); when false they stay stored but hidden (default false).
   - `show-progress-bar` — boolean, show reading progress bar in library cards and rows (default false).
   - `show-page-count` — boolean, show page count on library cards (default false).
+  - `reader-page-bar` — boolean, show the comic reader's left-edge page bar (`PageProgressBar`, default true). Owned by `App.tsx`, passed to `Reader` as `showPageBar`.
   - `auto-backup` — boolean, enable automatic library backups on startup (default false).
   - `last-backup-at` — number, epoch-ms of the last auto-backup (throttle, default 0).
   - `keep-data-on-remove` — boolean, keep sticky entry metadata when a library is removed (default true).

@@ -151,6 +151,9 @@ button {
   --color-danger:              #fb3b3b;
   --scrollbar-thumb:           #272b36;
   --scrollbar-thumb-hover:     #353a48;
+  --page-bar-gap:              var(--reader-bg);
+  --page-bar-pending:          #272b36;
+  --page-bar-read:             var(--glow);
 }
 
 html:not([data-theme="light"]) ::-webkit-scrollbar {
@@ -194,6 +197,9 @@ html:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover {
   --color-selection:           var(--accent);
   --color-selection-bg:        var(--glow-soft);
   --color-danger:              #dc2626;
+  --page-bar-gap:              var(--reader-bg);
+  --page-bar-pending:          #9ca3af;
+  --page-bar-read:             var(--glow);
 }
 
 /* === Color de acento (seleccionable en Ajustes; glow precalculado) === */
