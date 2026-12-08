@@ -5,8 +5,8 @@
  * move AniList progress ("Epilogue 2", "Special Ep. 1", "Preview").
  */
 export type ReadingUnit =
-  | { kind: "volume"; n: number }
-  | { kind: "chapter"; n: number; season?: number }
+  | { kind: "volume"; n: number; series: string }
+  | { kind: "chapter"; n: number; season?: number; series: string }
   | { kind: "extra" };
 
 const EXTRA_RE = /^(?:epilogue|special|preview|extra|side\s*story|omake|prologue)\b/i;
@@ -26,24 +26,31 @@ const EXTENSION_RE = /\.[^.]+$/;
 // AniList progress is an integer; "Chapter 5.5" only proves chapter 5 is done.
 const toProgress = (raw: string) => Math.floor(Number(raw));
 
+// What precedes the number, minus scan-group brackets and separators: "Solo Leveling" for both
+// "[G] Solo Leveling Episode 1" and "Solo Leveling - Chapter 17", "Season 2" for "Season 2 Chapter 1".
+const seriesOf = (text: string, end: number) =>
+  text.slice(0, end).replace(BRACKETED_RE, " ").replace(/[\s\-_.,:#]+/g, " ").trim().toLowerCase();
+
 export function parseReadingUnit(filename: string): ReadingUnit {
   const name = filename.replace(EXTENSION_RE, "").trim();
   if (EXTRA_RE.test(name)) return { kind: "extra" };
 
   const season = SEASON_RE.exec(name);
-  if (season) return { kind: "chapter", n: toProgress(season[2]), season: Number(season[1]) };
+  if (season) {
+    return { kind: "chapter", n: toProgress(season[2]), season: Number(season[1]), series: seriesOf(name, season.index) };
+  }
 
   const chapter = CHAPTER_RE.exec(name);
-  if (chapter) return { kind: "chapter", n: toProgress(chapter[2] ?? chapter[1]) };
+  if (chapter) return { kind: "chapter", n: toProgress(chapter[2] ?? chapter[1]), series: seriesOf(name, chapter.index) };
 
   const volume = VOLUME_RE.exec(name);
-  if (volume) return { kind: "volume", n: Number(volume[1]) };
+  if (volume) return { kind: "volume", n: Number(volume[1]), series: seriesOf(name, volume.index) };
 
   const bare = name.replace(BRACKETED_RE, "").trim();
   const range = BARE_RANGE_RE.exec(bare);
-  if (range) return { kind: "chapter", n: toProgress(range[2]) };
+  if (range) return { kind: "chapter", n: toProgress(range[2]), series: seriesOf(bare, range.index) };
   const trailing = BARE_TRAILING_RE.exec(bare);
-  if (trailing) return { kind: "chapter", n: toProgress(trailing[1]) };
+  if (trailing) return { kind: "chapter", n: toProgress(trailing[1]), series: seriesOf(bare, trailing.index) };
 
   return { kind: "extra" };
 }

@@ -219,7 +219,12 @@ src/
     anilistSync.ts              syncCompletedEntries(entries), flushPendingSyncs(), undoSync(notice), loadSeriesPanel /
                                   saveSeriesEdit (series panel), seriesFolderName(path). See AniList sync.
     continueReading.ts          pickContinueTarget(entries): the last opened file while unfinished, else the first
-                                  unfinished file after it in its folder (numeric path order, as Ctrl+Arrow).
+                                  unfinished file after it in its folder (reading order, as Ctrl+Arrow).
+    readingOrder.ts             sortByReadingOrder(items, pathOf): numeric name order, except each run of chapters (or
+                                  volumes) sharing folder + series (parseReadingUnit's `series`, the text before the number)
+                                  is kept together, sorted by parsed number, so "Episode 1" precedes "Chapter 17" while
+                                  "Season 2 Chapter 1" / "Beta 1" stay apart. Extras keep their name slot. Used by
+                                  pickContinueTarget and Ctrl+Arrow sibling navigation.
     progress.ts                 Shared reading-progress helpers: computeProgress(entry, currentPage),
                                   PROGRESS_INCOMPLETE_CAP, PROGRESS_DOT_COLORS. Used by LibraryCard + LibraryDetailsRow.
   i18n/                         react-i18next setup (en, es)
@@ -472,7 +477,7 @@ only the per-file cascade is remembered.
 
 `Ctrl+ArrowRight/Left` in Reader behaves differently depending on the open file:
 
-- **CBZ/CBR/ZIP/RAR**: reads the parent directory, lists files with the same extension, fires a `CustomEvent("openNewCbz", { detail: path })` on `window`. `App.tsx` listens for it and reloads.
+- **CBZ/CBR/ZIP/RAR**: reads the parent directory, lists files with the same extension in reading order (`sortByReadingOrder`), fires a `CustomEvent("openNewCbz", { detail: path })` on `window`. `App.tsx` listens for it and reloads.
 - **Standalone image**: the whole folder is already loaded as pages, so it just advances/rewinds the page index in place.
 
 When the current file was opened from the library, sibling navigation keeps library reading-state in sync. `App.tsx` tracks the active `libraryId` in `activeLibraryIdRef` (set via the 4th arg of `LibraryView`'s `onOpen`), and `handleOpenNewCbz` resolves the sibling's entry via `getEntryByPath(libraryId, path)` then calls `startLibraryReadingSession(entry)` (`utils/readingSession.ts`) to mark it `in_progress`/`completed` and record `totalPages`/`lastOpenedAt` — the same bookkeeping `LibraryView.handleOpen` does for the first open, but written straight to disk since `LibraryView` is unmounted during reading. Siblings not present in the library (unscanned) fall back to a plain reload with no tracking.

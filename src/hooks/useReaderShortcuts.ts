@@ -5,6 +5,7 @@ import { dirname, join } from "@tauri-apps/api/path";
 import { IMAGE_EXTS_SET, extOf } from "../loaders";
 import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
+import { sortByReadingOrder } from "../utils/readingOrder";
 import { isAtBottom, isAtTop } from "../utils/scroll";
 import { usePageScroll } from "./usePageScroll";
 
@@ -93,13 +94,14 @@ export function useReaderShortcuts(params: Params) {
           const dir = await dirname(filePath);
           const files = await readDir(dir);
 
-          const siblings = files
-            .filter((f) => f.name?.toLowerCase().endsWith(`.${currentExt}`))
-            .sort((a, b) => a.name!.localeCompare(b.name!, undefined, { numeric: true }));
+          const siblings = sortByReadingOrder(
+            files.filter((f) => f.name?.toLowerCase().endsWith(`.${currentExt}`)),
+            (f) => f.name!,
+          );
           const siblingPaths = await Promise.all(siblings.map((f) => join(dir, f.name!)));
 
           const currentName = basename(filePath);
-          const currentIndex = siblingPaths.findIndex((p) => p.endsWith(currentName));
+          const currentIndex = siblingPaths.findIndex((p) => basename(p) === currentName);
 
           let newIndex = currentIndex;
           if (key === "ArrowRight" && currentIndex < siblings.length - 1) newIndex++;

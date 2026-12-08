@@ -1,5 +1,6 @@
 import type { LibraryEntry } from "../types/library";
 import { normalizePath } from "./folderUtils";
+import { sortByReadingOrder } from "./readingOrder";
 
 /** "continue" resumes a started file, "start" opens one not begun yet. */
 export type ContinueTarget = { entry: LibraryEntry; mode: "continue" | "start" };
@@ -8,10 +9,6 @@ const folderOf = (path: string) => {
   const normalized = normalizePath(path);
   return normalized.substring(0, normalized.lastIndexOf("/"));
 };
-
-// Within a folder: filename order, numeric ("Cap 2" before "Cap 10"), like Ctrl+Arrow (which also skips other formats).
-const byPath = (a: LibraryEntry, b: LibraryEntry) =>
-  a.currentPath.localeCompare(b.currentPath, undefined, { numeric: true });
 
 /**
  * What "Continue" opens among `entries`: the most recently opened file while it's unfinished;
@@ -30,7 +27,7 @@ export function pickContinueTarget(entries: LibraryEntry[]): ContinueTarget | nu
     const folder = folderOf(last.currentPath);
     candidates = entries.filter((e) => folderOf(e.currentPath) === folder);
   }
-  const ordered = [...candidates].sort(byPath);
+  const ordered = sortByReadingOrder(candidates, (e) => e.currentPath);
   const from = last ? ordered.indexOf(last) + 1 : 0;
   const next = ordered.slice(from).find((e) => e.readingState !== "completed");
   if (!next) return null;
