@@ -1153,9 +1153,13 @@ function LibraryView({
       return folders.size === 1 ? [...folders][0] : null;
     }
     if (aniListPanelFolder !== null) return aniListPanelFolder;
-    if (lastPanelFolder !== null && seriesLinks[lastPanelFolder]) return lastPanelFolder;
+    if (
+      lastPanelFolder !== null
+      && seriesLinks[lastPanelFolder]
+      && presentEntries.some((e) => seriesFolderName(e.currentPath) === lastPanelFolder)
+    ) return lastPanelFolder;
     return libraryTarget ? seriesFolderName(libraryTarget.entry.currentPath) : null;
-  }, [selectedIds, entries, aniListPanelFolder, lastPanelFolder, seriesLinks, libraryTarget]);
+  }, [selectedIds, entries, aniListPanelFolder, lastPanelFolder, seriesLinks, presentEntries, libraryTarget]);
 
   const handleToolbarAniList = useCallback(() => {
     if (toolbarAniListFolder === null) return;
@@ -1499,7 +1503,7 @@ function LibraryView({
               disabled={toolbarAniListFolder === null}
               aria-pressed={aniListPanelFolder !== null && aniListPanelFolder === toolbarAniListFolder}
               title={toolbarAniListFolder === null
-                ? t("anilist.toolbarNoSeries")
+                ? t(selectedIds.size > 0 ? "anilist.toolbarMixedSelection" : "anilist.toolbarNoSeries")
                 : t(seriesLinks[toolbarAniListFolder] ? "anilist.toolbarView" : "anilist.toolbarLink", { folder: toolbarAniListFolder })}
               className="shrink-0 text-xs px-2.5 py-1 rounded-lg font-medium transition-colors enabled:hover:border-[var(--accent)] disabled:opacity-60"
               style={{

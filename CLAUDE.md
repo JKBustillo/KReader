@@ -120,7 +120,7 @@ src/
                                   follows the account's format, see anilistScore.ts). Save sends only the changed fields and keeps the panel open.
                                   Shows the cached link with a notice when AniList can't be reached. Opened from the AL
                                   badge, the ContextMenu "View on AniList…" item, or the toolbar "AniList" button (selection's single folder, else the
-                                  last panel opened this session if still linked, else the Continue target's folder; toggles, and an unlinked
+                                  last panel opened this session if still linked and present in this library, else the Continue target's folder; toggles, and an unlinked
                                   folder opens AniListLinkModal).
     AniListSettings.tsx         SettingsModal section: connect (opens the authorize URL, user pastes the token),
                                   shows the viewer name, disconnect. Self-contained (no SettingsModal props).
