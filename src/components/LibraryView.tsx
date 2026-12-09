@@ -1142,6 +1142,28 @@ function LibraryView({
   );
   const panelContinueTarget = useMemo(() => pickContinueTarget(panelSeriesEntries), [panelSeriesEntries]);
 
+  const [lastPanelFolder, setLastPanelFolder] = useState<string | null>(null);
+  if (aniListPanelFolder !== null && aniListPanelFolder !== lastPanelFolder) setLastPanelFolder(aniListPanelFolder);
+
+  const toolbarAniListFolder = useMemo(() => {
+    if (selectedIds.size > 0) {
+      const folders = new Set(
+        entries.filter((e) => selectedIds.has(e.id)).map((e) => seriesFolderName(e.currentPath)),
+      );
+      return folders.size === 1 ? [...folders][0] : null;
+    }
+    if (aniListPanelFolder !== null) return aniListPanelFolder;
+    if (lastPanelFolder !== null && seriesLinks[lastPanelFolder]) return lastPanelFolder;
+    return libraryTarget ? seriesFolderName(libraryTarget.entry.currentPath) : null;
+  }, [selectedIds, entries, aniListPanelFolder, lastPanelFolder, seriesLinks, libraryTarget]);
+
+  const handleToolbarAniList = useCallback(() => {
+    if (toolbarAniListFolder === null) return;
+    if (aniListPanelFolder === toolbarAniListFolder) setAniListPanelFolder(null);
+    else if (seriesLinks[toolbarAniListFolder]) setAniListPanelFolder(toolbarAniListFolder);
+    else setAniListLinkFolder(toolbarAniListFolder);
+  }, [toolbarAniListFolder, aniListPanelFolder, seriesLinks]);
+
   // Read by the key listener below without re-subscribing it.
   const keyStateRef = useRef({ active, hasSelection: false, panelOpen: false, continueTarget, open: handleOpen });
   useEffect(() => {
@@ -1469,6 +1491,25 @@ function LibraryView({
               shortcut="Enter"
               className="max-w-[320px]"
             />
+          )}
+
+          {entries.length > 0 && (
+            <button
+              onClick={handleToolbarAniList}
+              disabled={toolbarAniListFolder === null}
+              aria-pressed={aniListPanelFolder !== null && aniListPanelFolder === toolbarAniListFolder}
+              title={toolbarAniListFolder === null
+                ? t("anilist.toolbarNoSeries")
+                : t(seriesLinks[toolbarAniListFolder] ? "anilist.toolbarView" : "anilist.toolbarLink", { folder: toolbarAniListFolder })}
+              className="shrink-0 text-xs px-2.5 py-1 rounded-lg font-medium transition-colors enabled:hover:border-[var(--accent)] disabled:opacity-60"
+              style={{
+                background: "var(--bg-tab-active)",
+                color: aniListPanelFolder !== null && aniListPanelFolder === toolbarAniListFolder ? "var(--accent)" : "var(--text-primary)",
+                border: `1px solid ${aniListPanelFolder !== null && aniListPanelFolder === toolbarAniListFolder ? "var(--accent)" : "var(--border-nav)"}`,
+              }}
+            >
+              {t("anilist.title")}
+            </button>
           )}
 
           {/* Folders filter dropdown */}
