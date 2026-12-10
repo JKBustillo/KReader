@@ -9,11 +9,6 @@ import { sortByReadingOrder } from "../utils/readingOrder";
 import { isAtBottom, isAtTop } from "../utils/scroll";
 import { usePageScroll } from "./usePageScroll";
 
-// Zoom clamps for the image reader (distinct from the PDF reader's range).
-const ZOOM_STEP = 0.1;
-const ZOOM_MIN = 0.2;
-const ZOOM_MAX = 3;
-
 type Params = {
   containerRef: RefObject<HTMLDivElement | null>;
   overlayTimerRef: RefObject<ReturnType<typeof setTimeout> | null>;
@@ -34,7 +29,7 @@ type Params = {
   setDoublePage: Dispatch<SetStateAction<boolean>>;
   setRtl: Dispatch<SetStateAction<boolean>>;
   setShowGap: Dispatch<SetStateAction<boolean>>;
-  setZoom: Dispatch<SetStateAction<number>>;
+  stepZoom: (direction: 1 | -1) => void;
   setShowMoreInfo: Dispatch<SetStateAction<boolean>>;
   setShowOverlay: Dispatch<SetStateAction<boolean>>;
   setPinPageIndicator: Dispatch<SetStateAction<boolean>>;
@@ -62,7 +57,7 @@ export function useReaderShortcuts(params: Params) {
     setDoublePage,
     setRtl,
     setShowGap,
-    setZoom,
+    stepZoom,
     setShowMoreInfo,
     setShowOverlay,
     setPinPageIndicator,
@@ -133,10 +128,10 @@ export function useReaderShortcuts(params: Params) {
           break;
         case "+":
         case "=":
-          setZoom((z) => Math.min(z + ZOOM_STEP, ZOOM_MAX));
+          stepZoom(1);
           break;
         case "-":
-          setZoom((z) => Math.max(z - ZOOM_STEP, ZOOM_MIN));
+          stepZoom(-1);
           break;
         case "ArrowRight":
           if (!cascadeMode) { if (rtl) prevPage(); else nextPage(); }
@@ -233,7 +228,7 @@ export function useReaderShortcuts(params: Params) {
       bookmarks,
       nextPage, prevPage, onClose, scrollByPage,
       setPageIndex, setWebtoonMode, setCascadeMode, setDoublePage, setRtl, setShowGap,
-      setZoom, setShowMoreInfo, setShowOverlay, setPinPageIndicator, setBookmarks,
+      stepZoom, setShowMoreInfo, setShowOverlay, setPinPageIndicator, setBookmarks,
       scheduleHide,
     ]
   );

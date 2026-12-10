@@ -9,6 +9,7 @@ import { useOverlayAutoHide } from "../hooks/useOverlayAutoHide";
 import { usePinPageIndicator } from "../hooks/usePinPageIndicator";
 import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
+import { measureFitZooms, nextZoom } from "../utils/readerZoom";
 import { ACTIVE_PAGE_ROOT_MARGIN, isAtBottom, isAtTop, WHEEL_THROTTLE_MS } from "../utils/scroll";
 import ReaderOverlay from "./ReaderOverlay";
 import PageProgressBar, { PAGE_BAR_ATTR } from "./PageProgressBar";
@@ -264,6 +265,11 @@ function Reader({
     }
   }, [pageIndex, pages, doublePage, cascadeMode, webtoonMode]);
 
+  const stepZoom = useCallback((direction: 1 | -1) => {
+    const fits = measureFitZooms(containerRef.current, contentRef.current);
+    setZoom((z) => nextZoom(z, direction, fits));
+  }, []);
+
   useReaderShortcuts({
     containerRef,
     overlayTimerRef,
@@ -284,7 +290,7 @@ function Reader({
     setDoublePage,
     setRtl,
     setShowGap,
-    setZoom,
+    stepZoom,
     setShowMoreInfo,
     setShowOverlay,
     setPinPageIndicator,

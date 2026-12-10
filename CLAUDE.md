@@ -227,6 +227,9 @@ src/
                                   is kept together, sorted by parsed number, so "Episode 1" precedes "Chapter 17" while
                                   "Season 2 Chapter 1" / "Beta 1" stay apart. Extras keep their name slot. Used by
                                   pickContinueTarget and Ctrl+Arrow sibling navigation.
+    readerZoom.ts               Image reader +/- zoom steps: the 10% grid (20-300%), stopping first at any fit level crossed
+                                  (content filling the window's height or width exactly, measured from the zoomed content,
+                                  minus a scrollbar when the other axis overflows). Used by Reader via useReaderShortcuts' stepZoom.
     progress.ts                 Shared reading-progress helpers: computeProgress(entry, currentPage),
                                   PROGRESS_INCOMPLETE_CAP, PROGRESS_DOT_COLORS. Used by LibraryCard + LibraryDetailsRow.
   i18n/                         react-i18next setup (en, es)
