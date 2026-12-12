@@ -14,7 +14,7 @@ import { getReadingProgress, savePage, saveCascade } from "../utils/readingProgr
 import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
 import { usePageScroll } from "../hooks/usePageScroll";
-import { isAtBottom, isAtTop, WHEEL_THROTTLE_MS } from "../utils/scroll";
+import { isAtBottom, isAtTop, readerKeyOf, WHEEL_THROTTLE_MS } from "../utils/scroll";
 import PDFCascade, { type PageDim } from "./PDFCascade";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFWorkerUrl;
@@ -256,7 +256,7 @@ function PDFReader({
       // Don't intercept text selection shortcuts
       if (e.ctrlKey || e.metaKey) return;
 
-      switch (e.key) {
+      switch (readerKeyOf(e)) {
         case "ArrowRight":
           setPageNum((p) => Math.min(p + 1, numPages));
           break;
@@ -451,7 +451,7 @@ function PDFReader({
               <tbody>
                 {[
                   ["← / →",          t('shortcuts.prevNext')],
-                  ["PageUp / PageDown", t('shortcuts.scrollOrTurn')],
+                  ["PageUp / PageDown / Space", t('shortcuts.scrollOrTurn')],
                   ["Home / End",      t('shortcuts.firstLast')],
                   ["C",              t('shortcuts.cascade')],
                   ["+ / −",          t('shortcuts.zoom')],

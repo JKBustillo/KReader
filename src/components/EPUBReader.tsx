@@ -23,6 +23,7 @@ import {
 } from "../utils/settingsStore";
 import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
+import { readerKeyOf } from "../utils/scroll";
 import type { Theme } from "../utils/theme";
 
 // One epubjs "location" per this many characters — the tradeoff between % precision
@@ -327,7 +328,7 @@ export default function EPUBReader({
       const rendition = renditionRef.current;
       const book = bookRef.current;
       if (!rendition || !book) return;
-      switch (e.key) {
+      switch (readerKeyOf(e)) {
         case "ArrowLeft":
         case "PageUp":
           e.preventDefault();
@@ -497,7 +498,7 @@ export default function EPUBReader({
           <table style={{ borderSpacing: "0 2px", borderCollapse: "separate" }}>
             <tbody>
               {[
-                ["← / →", t("shortcuts.prevNext")],
+                ["← / → / Space", t("shortcuts.prevNext")],
                 ["Home / End", t("shortcuts.firstLast")],
                 ["+ / −", t("shortcuts.fontSize")],
                 ["T", t("shortcuts.toc")],
@@ -535,6 +536,8 @@ export default function EPUBReader({
         {showInfo && <div>{t("shortcuts.fontSize")}: {fontPct}%</div>}
         {chapter && <div className="max-w-[40vw] truncate">{chapter}</div>}
         <button
+          // Keeps focus off the button, or the next Space would press it instead of turning the page.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={cycleProgressMode}
           title={t("reader.progressModeHint")}
           className="block ml-auto font-mono cursor-pointer hover:text-[var(--text-primary)] transition-colors"

@@ -61,7 +61,7 @@ function ReaderOverlay({
               <tbody>
                 {[
                   ["← / →",            t("shortcuts.prevNext")],
-                  ["PageUp / PageDown", t("shortcuts.scrollOrTurn")],
+                  ["PageUp / PageDown / Space", t("shortcuts.scrollOrTurn")],
                   ["Home / End",       t("shortcuts.firstLast")],
                   ["Ctrl+← / →",       t("shortcuts.prevNextFile")],
                   ["W",                t("shortcuts.webtoon")],

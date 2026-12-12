@@ -43,7 +43,7 @@ export function usePageScroll() {
       if (scrollRef.current) scrollRef.current.heldDirection = null;
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "PageDown" || e.key === "PageUp") releaseHeld();
+      if (e.key === "PageDown" || e.key === "PageUp" || e.key === " ") releaseHeld();
     };
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", releaseHeld);

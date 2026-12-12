@@ -6,7 +6,7 @@ import { IMAGE_EXTS_SET, extOf } from "../loaders";
 import { basename } from "../utils/folderUtils";
 import { setWindowTitle } from "../utils/appWindow";
 import { sortByReadingOrder } from "../utils/readingOrder";
-import { isAtBottom, isAtTop } from "../utils/scroll";
+import { isAtBottom, isAtTop, readerKeyOf } from "../utils/scroll";
 import { usePageScroll } from "./usePageScroll";
 
 type Params = {
@@ -70,7 +70,7 @@ export function useReaderShortcuts(params: Params) {
   const handleKeyDown = useCallback(
     async (e: KeyboardEvent) => {
       const container = containerRef.current;
-      const key = e.key;
+      const key = readerKeyOf(e);
 
       if (e.ctrlKey && (key === "ArrowRight" || key === "ArrowLeft")) {
         e.preventDefault();

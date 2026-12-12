@@ -82,7 +82,7 @@ A built-in collection manager for browsing large libraries:
 | Key | Action |
 |-----|--------|
 | `←` / `→` | Previous / next page (respects RTL) |
-| `PageUp` / `PageDown` | Scroll, or turn page when at edge |
+| `PageUp` / `PageDown` · `Shift + Space` / `Space` | Scroll, or turn page when at edge |
 | `Home` / `End` | Jump to first / last page |
 | `Ctrl + ←` / `Ctrl + →` | Previous / next comic in the same folder |
 | `W` | Toggle webtoon mode |
@@ -101,7 +101,7 @@ A built-in collection manager for browsing large libraries:
 
 | Key | Action |
 |-----|--------|
-| `←` / `→` · `PageUp` / `PageDown` | Previous / next page |
+| `←` / `→` · `PageUp` / `PageDown` · `Shift + Space` / `Space` | Previous / next page |
 | `Home` / `End` | First / last chapter |
 | `+` / `−` | Increase / decrease font size |
 | `T` | Toggle table of contents |

@@ -199,7 +199,7 @@ src/
                                   (EPUB cover via extract_epub_cover Rust IPC)
     parseTags.ts                Auto-tag parsing from filename brackets [Author (Circle)]
     folderUtils.ts              Path helpers: getRelativeFolder(entryPath, rootPath), basename(path), normalizePath(path)
-    scroll.ts                   Scroll-edge constants (SCROLL_EPSILON_PX, WHEEL_THROTTLE_MS, PAGE_SCROLL_FRACTION), ACTIVE_PAGE_ROOT_MARGIN (center-band active-page rootMargin, shared by Reader cascade + PDFCascade) + isAtTop/isAtBottom
+    scroll.ts                   Scroll-edge constants (SCROLL_EPSILON_PX, WHEEL_THROTTLE_MS, PAGE_SCROLL_FRACTION), ACTIVE_PAGE_ROOT_MARGIN (center-band active-page rootMargin, shared by Reader cascade + PDFCascade) + isAtTop/isAtBottom + readerKeyOf (Space → PageDown, Shift+Space → PageUp)
     appWindow.ts                APP_NAME + setWindowTitle(name?) → "${name} - KReader" or "KReader"
     readingProgressStore.ts     Owns all .reading-progress.dat keys (page/cascade/bookmarks/epub-cfi/
                                   epub-locations), read+write. Consumed by useReadingProgress, PDFReader and
@@ -510,7 +510,7 @@ KReader runs as a **single process** with potentially multiple windows, via `tau
 | Key | Action |
 |-----|--------|
 | `←` / `→` | Prev/Next page (respects RTL) |
-| `PageUp` / `PageDown` | Scroll or page-turn at boundary |
+| `PageUp` / `PageDown` · `Shift+Space` / `Space` | Scroll or page-turn at boundary (Space is mapped by `readerKeyOf` in `scroll.ts`, shared by the three readers) |
 | `Home` / `End` | First / last page |
 | `Ctrl+←` / `Ctrl+→` | Previous/next file (or page, for standalone images) |
 | `W` | Toggle webtoon mode (continuous vertical scroll, no height cap, no gap) |
@@ -529,7 +529,7 @@ KReader runs as a **single process** with potentially multiple windows, via `tau
 
 Global hotkeys (`F` / `F11` = fullscreen) are guarded in `App.tsx`: they do not fire when focus is on an `INPUT`, `TEXTAREA`, or `contenteditable` element. The `T` theme-toggle hotkey was removed when the theme control moved to the settings modal.
 
-The **EPUB reader** has its own reduced keyboard (it owns its handler, like PDFReader; most comic shortcuts don't apply to reflowable text): `←`/`→` and `PageUp`/`PageDown` turn the page, `Home`/`End` jump to the first/last chapter, `+`/`-` change font size, `T` toggles the table of contents, `D` toggles double page, `P` pins the progress indicator so it stays visible (click it to cycle percent / chapter pages / total pages), `I` the info overlay, `F`/`F11` fullscreen, `X` closes the window, and `Escape` closes the TOC (if open) or the reader. These are registered on both `window` and `rendition.on("keydown")` because the book's iframe swallows key events when focused.
+The **EPUB reader** has its own reduced keyboard (it owns its handler, like PDFReader; most comic shortcuts don't apply to reflowable text): `←`/`→`, `PageUp`/`PageDown` and `Shift+Space`/`Space` turn the page, `Home`/`End` jump to the first/last chapter, `+`/`-` change font size, `T` toggles the table of contents, `D` toggles double page, `P` pins the progress indicator so it stays visible (click it to cycle percent / chapter pages / total pages), `I` the info overlay, `F`/`F11` fullscreen, `X` closes the window, and `Escape` closes the TOC (if open) or the reader. These are registered on both `window` and `rendition.on("keydown")` because the book's iframe swallows key events when focused.
 
 ## Versioning
 

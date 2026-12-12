@@ -24,6 +24,16 @@ export const PAGE_SCROLL_SETTLE_SPEED = 20;
  */
 export const ACTIVE_PAGE_ROOT_MARGIN = "-50% 0px -49% 0px";
 
+/**
+ * e.key with Space mapped to PageDown and Shift+Space to PageUp. Space is left alone
+ * on a keyboard-focused button, where it has to press it.
+ */
+export function readerKeyOf(e: KeyboardEvent): string {
+  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey) return e.key;
+  if (document.activeElement?.matches("button:focus-visible")) return e.key;
+  return e.shiftKey ? "PageUp" : "PageDown";
+}
+
 export function isAtBottom(el: HTMLElement): boolean {
   return el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_EPSILON_PX;
 }
