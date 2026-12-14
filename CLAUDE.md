@@ -224,7 +224,7 @@ src/
                                   unfinished file after it in its folder (reading order, as Ctrl+Arrow).
     readingOrder.ts             sortByReadingOrder(items, pathOf): numeric name order, except each run of chapters (or
                                   volumes) sharing folder + series (parseReadingUnit's `series`, the text before the number)
-                                  is kept together, sorted by parsed number, so "Episode 1" precedes "Chapter 17" while
+                                  is kept together, sorted by parsed number (`order`, decimals kept: 40 < 40.5), so "Episode 1" precedes "Chapter 17" while
                                   "Season 2 Chapter 1" / "Beta 1" stay apart. Extras keep their name slot. Used by
                                   pickContinueTarget and Ctrl+Arrow sibling navigation.
     readerZoom.ts               Image reader +/- zoom steps: the 10% grid (20-300%), stopping first at any fit level crossed

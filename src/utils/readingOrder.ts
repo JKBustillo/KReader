@@ -8,7 +8,7 @@ const folderOf = (path: string) => {
   return normalized.substring(0, normalized.lastIndexOf("/"));
 };
 
-type Keyed<T> = { item: T; path: string; group: string | null; season: number; n: number };
+type Keyed<T> = { item: T; path: string; group: string | null; season: number; order: number };
 
 /**
  * Orders files by name, except that the chapters (or volumes) of one series in one folder are kept
@@ -23,9 +23,9 @@ export function sortByReadingOrder<T>(items: T[], pathOf: (item: T) => string): 
     .map((item) => {
       const path = pathOf(item);
       const unit = parseReadingUnit(basename(path));
-      if (unit.kind === "extra") return { item, path, group: null, season: 0, n: 0 };
+      if (unit.kind === "extra") return { item, path, group: null, season: 0, order: 0 };
       const season = unit.kind === "chapter" ? (unit.season ?? 1) : 0;
-      return { item, path, group: `${folderOf(path)}\0${unit.kind}\0${unit.series}`, season, n: unit.n };
+      return { item, path, group: `${folderOf(path)}\0${unit.kind}\0${unit.series}`, season, order: unit.order };
     })
     .sort((a, b) => byName(a.path, b.path));
 
@@ -42,7 +42,7 @@ export function sortByReadingOrder<T>(items: T[], pathOf: (item: T) => string): 
     if (k.group === null) { result.push(k.item); continue; }
     const members = groups.get(k.group);
     if (!members) continue;
-    members.sort((a, b) => a.season - b.season || a.n - b.n || byName(a.path, b.path));
+    members.sort((a, b) => a.season - b.season || a.order - b.order || byName(a.path, b.path));
     for (const m of members) result.push(m.item);
     groups.delete(k.group);
   }
