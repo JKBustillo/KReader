@@ -2172,7 +2172,7 @@ dependencies = [
 
 [[package]]
 name = "kreader"
-version = "1.18.1"
+version = "1.18.2"
 dependencies = [
  "keyring",
  "lopdf",
