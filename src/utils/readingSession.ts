@@ -1,5 +1,5 @@
 import type { LibraryEntry } from "../types/library";
-import { setLastOpenedAt, setReadingState, setTotalPages } from "./libraryStore";
+import { markOpened, setReadingState, setTotalPages } from "./libraryStore";
 import { syncCompletedEntries } from "./anilistSync";
 
 const MILLIS_PER_SECOND = 1000;
@@ -19,14 +19,9 @@ export function startLibraryReadingSession(entry: LibraryEntry): {
   onPagesLoaded: (total: number) => void;
 } {
   const now = Math.floor(Date.now() / MILLIS_PER_SECOND);
-  setLastOpenedAt(entry.id, entry.libraryId, now).catch(console.error);
+  markOpened(entry, now).catch(console.error);
 
-  const alreadyCompleted = entry.readingState === "completed";
-  if (!alreadyCompleted) {
-    setReadingState(entry.id, entry.libraryId, "in_progress").catch(console.error);
-  }
-
-  const onComplete = alreadyCompleted
+  const onComplete = entry.readingState === "completed"
     ? undefined
     : () => {
         setReadingState(entry.id, entry.libraryId, "completed").catch(console.error);

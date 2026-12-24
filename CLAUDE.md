@@ -183,6 +183,9 @@ src/
                                   resolves an entry by normalized currentPath (used by sibling navigation).
                                   setFavorite/setReadingState/setCustomTags/setRating/batchSetCustomTags also
                                   write-through to entryMetaStore; export/importLibraryData carry entryMeta.
+    storeLock.ts                withStoreLock(storeFile, fn): exclusive lock across all windows (Web Locks). Every
+                                  read-modify-write of .library.dat / .entry-meta.dat and progress migrations run
+                                  under it. Not reentrant.
     entryMetaStore.ts           Sticky user metadata (customTags/isFavorite/rating/readingState) keyed by entry id
                                   (filename::size), library-independent, in .entry-meta.dat (single `entry-meta` key →
                                   Record<id, EntryMeta>). Lets that data survive a library delete + re-add. See Library system.
@@ -205,8 +208,8 @@ src/
                                   epub-locations), read+write. Consumed by useReadingProgress, PDFReader and
                                   EPUBReader; exposes getReadingProgress, getSavedPage, savePage/saveCascade/
                                   saveBookmarks, getEpubCfi/saveEpubCfi, getEpubLocations/saveEpubLocations, and
-                                  getPageForPath(filePath). migrateReadingProgress(oldPath, newPath) moves all
-                                  keys (incl. the epub ones) when a file is renamed.
+                                  getPageForPath(filePath). migrateReadingProgress(moves) moves all keys (incl. the
+                                  epub ones) when files are renamed or moved.
     countPages.ts               Page count via Rust IPC (CBZ/PDF/CBR) or readDir (image folders). Returns null for unsupported formats and for EPUB (EPUB totalPages is set from the reader's location count on first open, not counted up front).
     anilistParse.ts             Pure filename -> ReadingUnit (volume / chapter (+season) / extra) + absoluteChapter
                                   (season offset from sibling files). Validated against a real ~16k-file collection.
@@ -323,7 +326,7 @@ fetches only pay off because the responses are cacheable.
 
 **Scan flow:** `invoke('scan_library', { root })` returns `ScannedFile[]` (path, filename, sizeBytes, modifiedSecs). Each scanned file is matched against stored entries by `filename + sizeBytes`. New files get `parseAutoTags(filename)` applied and are inserted; existing entries keep their custom tags, reading state, etc.
 
-- Single match → auto-relocates `currentPath` if it changed.
+- Single match → auto-relocates `currentPath` if it changed, via `relocateEntries` (also used by "Move to folder" and "Resolve location"), which takes the path-keyed reading progress along. A further page already saved at the new path is kept.
 - Multiple matches (same name+size in different subfolders) → stored in `ambiguousCandidates`; user resolves via context menu "Resolver ubicación" → resolution modal.
 
 **Scan lifecycle (`reconcileScan` + two effects):** The filesystem diff (relocations, new/missing/ambiguous, sticky-meta overlay, page-count queueing) lives in the `reconcileScan(lib, baseline, allPageProgress)` callback. Two effects drive it:
@@ -333,16 +336,16 @@ fetches only pay off because the responses are cacheable.
 
 **Mounting model:** `App.tsx` keeps the home/library chrome mounted and renders the Reader/PDFReader and the loading spinner as **overlays** (the chrome gets `hidden` while `view === "reader"`, not unmounted). Once visited, `LibraryView` stays mounted for the session (`libraryMounted`), so its state, scroll position and warm in-memory thumbnail cache survive entering/leaving the reader — opening a comic and returning is instant. The `active` prop (`view === "library"`) tells `LibraryView` when it's the visible view (drives the background re-scan above).
 
-**Missing files ("ghosts"):** entries absent from the scan go into `notFoundIds` but are never deleted automatically, so a file that comes back (same path, or relocated by filename+size) keeps everything, including `lastOpenedAt`/`addedAt` and the path-keyed page. Unless `show-missing-files` is on, `visibleEntries` drops them before search, filters and the tag/folder dropdowns; the purge-ghosts button follows the visible list, so it only appears while they're shown.
+**Missing files ("ghosts"):** entries absent from the scan go into `notFoundIds` but are never deleted automatically, so a file that comes back (same path, or relocated by filename+size) keeps everything, including `lastOpenedAt`/`addedAt` and the reading progress. Unless `show-missing-files` is on, `visibleEntries` drops them before search, filters and the tag/folder dropdowns; the purge-ghosts button follows the visible list, so it only appears while they're shown.
 
 **Entry identity:** `id = "{filename}::{sizeBytes}"`. This means an *external* rename is treated as a new file; moving within the library root is auto-resolved on next scan.
 
-**Rename (context menu, single entry):** `handleRename` renames the file on disk via `rename` (`@tauri-apps/plugin-fs`, same directory, separator/path preserved) and, because the id is filename-derived, migrates every id-/path-keyed record so nothing is orphaned or duplicated on the next scan: it swaps the library entry (new id/filename/currentPath, `autoTags` re-parsed, `customTags` kept), `renameEntryMeta(oldId→newId)`, `migrateReadingProgress(oldPath→newPath)` (page/cascade/bookmarks), and clears the old thumbnail cache (`clearThumbnailDiskCache([oldId])`, regenerates lazily). The `RenameModal` pre-fills the base name with the extension shown as a fixed suffix, validates against `INVALID_FILENAME_CHARS`, and stays open if the destination already `exists` (handler returns false).
+**Rename (context menu, single entry):** `handleRename` renames the file on disk via `rename` (`@tauri-apps/plugin-fs`, same directory, separator/path preserved) and, because the id is filename-derived, migrates every id-/path-keyed record so nothing is orphaned or duplicated on the next scan: it swaps the library entry (new id/filename/currentPath, `autoTags` re-parsed, `customTags` kept), `renameEntryMeta(oldId→newId)`, `migrateReadingProgress([{ from, to }])` (page/cascade/bookmarks), and clears the old thumbnail cache (`clearThumbnailDiskCache([oldId])`, regenerates lazily). The `RenameModal` pre-fills the base name with the extension shown as a fixed suffix, validates against `INVALID_FILENAME_CHARS`, and stays open if the destination already `exists` (handler returns false).
 
 **Sticky entry metadata (`entryMetaStore.ts`):**
 - `customTags`, `isFavorite`, `rating` and `readingState` are mirrored into `.entry-meta.dat`, keyed by entry id (so they're library-independent). The `LibraryEntry` in `.library.dat` remains the live mirror the UI reads/sorts/filters; the meta store is the durable copy.
 - **Write-through:** the libraryStore setters (`setFavorite`/`setReadingState`/`batchSetReadingState`/`setCustomTags`/`setRating`/`batchSetCustomTags`) write both the entry and the meta. All readingState writers go through `setReadingState` (LibraryView open, `readingSession.ts` sibling nav) or `batchSetReadingState` (LibraryView bulk mark-as-read/reset: closes the menu and updates the UI optimistically, then writes once in the background).
-- **Overlay + migration on scan:** `LibraryView` overlays saved meta onto entries before `upsertEntries` (so a re-added folder restores them); entries with no saved meta backfill it from their current values, so pre-feature data is never wiped.
+- **Overlay + migration on scan:** `LibraryView` overlays saved meta onto entries before `applyEntryChanges` (so a re-added folder restores them); entries with no saved meta backfill it from their current values, so pre-feature data is never wiped.
 - **Forget toggle:** `keep-data-on-remove` setting (default true). On `handleRemoveLibrary`, when false, meta is purged for the removed library's entry ids that aren't present in any remaining library (`deleteEntryMeta`). `removeLibrary` still deletes `entries:<libId>` regardless. `RemoveLibraryConfirmModal` shows a keep/forget message based on the live setting (read fresh when the modal opens).
 - **Limitation:** keyed by `filename::size`, so renaming a file or changing its size breaks the association (treated as a new file).
 
@@ -353,13 +356,14 @@ fetches only pay off because the responses are cacheable.
 
 **Last opened:**
 - `lastOpenedAt?: number` (Unix timestamp in seconds) stored per entry in `LibraryEntry`. Set in `LibraryView.handleOpen` every time an entry is opened.
-- `setLastOpenedAt(id, libraryId, timestamp)` in `libraryStore.ts`.
+- `markOpened(entry, timestamp)` in `libraryStore.ts` writes it together with `in_progress` (unless already completed).
 - Sortable column in details view (`SortField = "lastOpened"`). Defaults to descending when first selected (most recently opened first). Entries never opened show `"—"`.
 
 **Progress bar:**
 - Thin bar shown in `LibraryCard` (below rating stars) and `LibraryDetailsRow` (2px line at row bottom). Toggled via `show-progress-bar` setting.
 - `totalPages?: number` persisted in `LibraryEntry` via `setTotalPages` in `libraryStore.ts`. Registered through an `onPagesLoaded(total)` callback: `LibraryView.handleOpen` creates it and passes it as third arg of `onOpen`; `App.tsx` calls it after `loadPages` (image formats) or forwards it to `<PDFReader>` as a prop (PDF format).
 - `currentPage` is **session-only** (not persisted in `LibraryEntry`). `LibraryView` batch-reads it from `.reading-progress.dat` via `getPageForPath` after each scan and stores it in a local `pageMap: Map<id, page>`. This means the displayed progress reflects the state at last scan, not real-time — it updates accurately on app restart or library rescan.
+- The background page count (`bgScanQueue`) saves its results every `PAGE_COUNT_FLUSH_MS`, not per file: each save rewrites the whole library.
 - Progress capped at 99% while `readingState === "in_progress"`; shows 100% only when `readingState === "completed"`.
 
 **Tag system:**

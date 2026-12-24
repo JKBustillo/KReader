@@ -1,4 +1,5 @@
 import { Store } from "@tauri-apps/plugin-store";
+import { withStoreLock } from "./storeLock";
 
 const STORE_FILE = ".reading-progress.dat";
 const PAGE_SUFFIX = "-page";
@@ -18,6 +19,8 @@ const cascadeKey = (filePath: string) => `${filePath}${CASCADE_SUFFIX}`;
 const bookmarksKey = (filePath: string) => `${filePath}${BOOKMARKS_SUFFIX}`;
 const epubCfiKey = (filePath: string) => `${filePath}${EPUB_CFI_SUFFIX}`;
 const epubLocationsKey = (filePath: string) => `${filePath}${EPUB_LOCATIONS_SUFFIX}`;
+
+const KEY_BUILDERS = [pageKey, cascadeKey, bookmarksKey, epubCfiKey, epubLocationsKey];
 
 export type ReadingProgress = {
   page?: number;
@@ -88,28 +91,43 @@ export async function getPageForPath(filePath: string): Promise<number> {
   return (await getSavedPage(filePath)) ?? 0;
 }
 
-// Moves all reading-progress keys (page/cascade/bookmarks) from one file path to
-// another, deleting the originals. Used when a library file is renamed so its
-// reading position survives the path change. No-op for keys that are unset.
-export async function migrateReadingProgress(oldPath: string, newPath: string): Promise<void> {
-  if (oldPath === newPath) return;
-  const store = await getStore();
-  const moves: [string, string][] = [
-    [pageKey(oldPath), pageKey(newPath)],
-    [cascadeKey(oldPath), cascadeKey(newPath)],
-    [bookmarksKey(oldPath), bookmarksKey(newPath)],
-    [epubCfiKey(oldPath), epubCfiKey(newPath)],
-    [epubLocationsKey(oldPath), epubLocationsKey(newPath)],
-  ];
-  let changed = false;
-  for (const [from, to] of moves) {
-    const value = await store.get(from);
-    if (value === undefined || value === null) continue;
-    await store.set(to, value);
-    await store.delete(from);
-    changed = true;
-  }
-  if (changed) await store.save();
+/**
+ * Moves every reading-progress key from each file's old path to its new one, replacing what the
+ * new path had. The exception is a further page already saved there (the file was read at its
+ * new location before the library noticed the move), which is kept along with its EPUB position.
+ * `overwriteProgress` drops that exception, for destinations known not to have held a file.
+ */
+export async function migrateReadingProgress(
+  moves: { from: string; to: string }[],
+  { overwriteProgress = false } = {},
+): Promise<void> {
+  const pending = moves.filter(({ from, to }) => from !== to);
+  if (pending.length === 0) return;
+  await withStoreLock(STORE_FILE, async () => {
+    const store = await getStore();
+    const existing = new Set(await store.keys());
+
+    // Everything is read before any write: one file's old path can be another's new path.
+    const sources = new Set<string>();
+    const writes = new Map<string, unknown>();
+    for (const { from, to } of pending) {
+      const keepsDestination = !overwriteProgress
+        && ((await store.get<number>(pageKey(to))) ?? 0) > ((await store.get<number>(pageKey(from))) ?? 0);
+      for (const key of KEY_BUILDERS) {
+        if (!existing.has(key(from))) continue;
+        sources.add(key(from));
+        if (keepsDestination && (key === pageKey || key === epubCfiKey) && existing.has(key(to))) continue;
+        writes.set(key(to), await store.get(key(from)));
+      }
+    }
+    if (sources.size === 0) return;
+
+    for (const [key, value] of writes) await store.set(key, value);
+    for (const key of sources) {
+      if (!writes.has(key)) await store.delete(key);
+    }
+    await store.save();
+  });
 }
 
 // Reads all page-progress values in a single IPC call.

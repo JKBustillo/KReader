@@ -1,5 +1,6 @@
 import { Store } from "@tauri-apps/plugin-store";
 import type { ReadingState, Tag } from "../types/library";
+import { withStoreLock } from "./storeLock";
 
 const STORE_FILE = ".entry-meta.dat";
 const META_KEY = "entry-meta";
@@ -35,28 +36,29 @@ export async function getAllEntryMeta(): Promise<Record<string, EntryMeta>> {
   return readAll(store);
 }
 
-export async function replaceAllEntryMeta(records: Record<string, EntryMeta>): Promise<void> {
-  const store = await getStore();
-  await store.set(META_KEY, records);
-  await store.save();
+/** Locked read-modify-write of every record. `mutate` returns the records to store, or null to write nothing. */
+function mutateMeta(
+  mutate: (all: Record<string, EntryMeta>) => Record<string, EntryMeta> | null,
+): Promise<void> {
+  return withStoreLock(STORE_FILE, async () => {
+    const store = await getStore();
+    const next = mutate(await readAll(store));
+    if (!next) return;
+    await store.set(META_KEY, next);
+    await store.save();
+  });
 }
+
+export const replaceAllEntryMeta = (records: Record<string, EntryMeta>) => mutateMeta(() => records);
 
 /** Removes the records for `ids` (used when "forgetting" a deleted library). */
 export async function deleteEntryMeta(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
-  const store = await getStore();
-  const all = await readAll(store);
-  let changed = false;
-  for (const id of ids) {
-    if (id in all) {
-      delete all[id];
-      changed = true;
-    }
-  }
-  if (changed) {
-    await store.set(META_KEY, all);
-    await store.save();
-  }
+  await mutateMeta((all) => {
+    const present = ids.filter((id) => id in all);
+    for (const id of present) delete all[id];
+    return present.length > 0 ? all : null;
+  });
 }
 
 /**
@@ -66,32 +68,29 @@ export async function deleteEntryMeta(ids: string[]): Promise<void> {
  */
 export async function renameEntryMeta(oldId: string, newId: string): Promise<void> {
   if (oldId === newId) return;
-  const store = await getStore();
-  const all = await readAll(store);
-  if (!(oldId in all)) return;
-  all[newId] = { ...all[newId], ...all[oldId] };
-  delete all[oldId];
-  await store.set(META_KEY, all);
-  await store.save();
+  await mutateMeta((all) => {
+    if (!(oldId in all)) return null;
+    all[newId] = { ...all[newId], ...all[oldId] };
+    delete all[oldId];
+    return all;
+  });
 }
 
-/** Merges a partial patch into the record for `id` (read-modify-write). */
-export async function setEntryMetaFields(id: string, patch: EntryMeta): Promise<void> {
-  const store = await getStore();
-  const all = await readAll(store);
-  all[id] = { ...all[id], ...patch };
-  await store.set(META_KEY, all);
-  await store.save();
-}
+export const setEntryMetaFields = (id: string, patch: EntryMeta) => batchSetEntryMeta([{ id, meta: patch }]);
 
-/** Single read-modify-write for many ids, to avoid concurrent-write races. */
 export async function batchSetEntryMeta(updates: { id: string; meta: EntryMeta }[]): Promise<void> {
   if (updates.length === 0) return;
-  const store = await getStore();
-  const all = await readAll(store);
-  for (const { id, meta } of updates) {
-    all[id] = { ...all[id], ...meta };
-  }
-  await store.set(META_KEY, all);
-  await store.save();
+  await mutateMeta((all) => {
+    for (const { id, meta } of updates) all[id] = { ...all[id], ...meta };
+    return all;
+  });
+}
+
+/** Like batchSetEntryMeta, but fields already recorded win over the given ones. */
+export async function backfillEntryMeta(updates: { id: string; meta: EntryMeta }[]): Promise<void> {
+  if (updates.length === 0) return;
+  await mutateMeta((all) => {
+    for (const { id, meta } of updates) all[id] = { ...meta, ...all[id] };
+    return all;
+  });
 }

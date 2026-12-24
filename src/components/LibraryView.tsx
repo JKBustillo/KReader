@@ -11,20 +11,21 @@ import {
   addLibrary,
   removeLibrary,
   getEntries,
-  upsertEntries,
-  upsertEntry,
-  updateEntryPath,
+  applyEntryChanges,
+  relocateEntries,
+  renameEntry,
   removeEntry,
   setFavorite,
   setRating,
   setReadingState,
-  setLastOpenedAt,
+  markOpened,
   setTotalPages,
   clearAllTotalPages,
   batchSetCustomTags,
   batchSetReadingState,
+  type EntryMove,
 } from "../utils/libraryStore";
-import { getEntryMetaMap, batchSetEntryMeta, deleteEntryMeta, renameEntryMeta, type EntryMeta } from "../utils/entryMetaStore";
+import { getEntryMetaMap, backfillEntryMeta, deleteEntryMeta, renameEntryMeta, type EntryMeta } from "../utils/entryMetaStore";
 import { countPages } from "../utils/countPages";
 import { clearThumbnailDiskCache } from "../utils/thumbnails";
 import { getLibraryViewMode, saveLibraryViewMode, getSavedFolderFilter, saveFolderFilter, getFavoritesFilter, saveFavoritesFilter, getAniListPanelFolder, saveAniListPanelFolder, getKeepDataOnRemove, getLastLibraryId, saveLastLibraryId, getRecentTags, pushRecentTags, removeRecentTags } from "../utils/settingsStore";
@@ -103,6 +104,8 @@ const KEY_TARGET_CONTROLS = "input, textarea, select, button, a, [contenteditabl
 const OPEN_OVERLAY_SELECTOR = '[aria-modal="true"], [role="menu"]';
 const FOLDER_BASE_PADDING_REM = 0.75;
 const FOLDER_INDENT_REM = 0.85;
+
+const PAGE_COUNT_FLUSH_MS = 3000;
 
 // Characters not allowed in a filename on Windows (and unsafe cross-platform).
 const INVALID_FILENAME_CHARS = /[\\/:*?"<>|]/;
@@ -523,7 +526,6 @@ function LibraryView({
   const [keepDataOnRemove, setKeepDataOnRemove] = useState(true);
   const [pageMap, setPageMap] = useState<Map<string, number>>(new Map());
   const [bgScanQueue, setBgScanQueue] = useState<LibraryEntry[]>([]);
-  const bgScanCancelRef = useRef(false);
 
   // Stable refs used inside callbacks to avoid stale closures without adding
   // frequently-changing values to useCallback dependency arrays.
@@ -595,23 +597,27 @@ function LibraryView({
     const scannedByPath = new Map(scanned.map((f) => [f.path, f]));
     const storedById = new Map(baseline.map((e) => [e.id, e]));
 
+    const scannedPathsById = new Map<string, string[]>();
+    for (const f of scanned) {
+      const id = makeEntryId(f.filename, f.size_bytes);
+      const paths = scannedPathsById.get(id);
+      if (paths) paths.push(f.path);
+      else scannedPathsById.set(id, [f.path]);
+    }
+
     const newAmbiguous = new Map<string, string[]>();
-    const updatedEntries = await Promise.all(
-      baseline.map(async (entry) => {
-        if (scannedByPath.has(entry.currentPath)) return entry;
-        const matches = scanned.filter(
-          (f) => f.filename === entry.filename && f.size_bytes === entry.sizeBytes
-        );
-        if (matches.length === 1) {
-          await updateEntryPath(entry.id, entry.libraryId, matches[0].path);
-          return { ...entry, currentPath: matches[0].path };
-        }
-        if (matches.length > 1) {
-          newAmbiguous.set(entry.id, matches.map((f) => f.path));
-        }
-        return entry;
-      })
-    );
+    const relocations: EntryMove[] = [];
+    const updatedEntries = baseline.map((entry) => {
+      if (scannedByPath.has(entry.currentPath)) return entry;
+      const matches = scannedPathsById.get(entry.id) ?? [];
+      if (matches.length === 1) {
+        relocations.push({ id: entry.id, from: entry.currentPath, to: matches[0] });
+        return { ...entry, currentPath: matches[0] };
+      }
+      if (matches.length > 1) newAmbiguous.set(entry.id, matches);
+      return entry;
+    });
+    if (relocations.length > 0) await relocateEntries(lib.id, relocations);
 
     const now = Math.floor(Date.now() / 1000);
     const newEntries: LibraryEntry[] = [];
@@ -669,10 +675,13 @@ function LibraryView({
         });
       }
     }
-    if (metaBackfill.length > 0) await batchSetEntryMeta(metaBackfill);
+    await backfillEntryMeta(metaBackfill);
 
-    const toUpsert = [...newEntries, ...needsTagging.filter((e) => !newEntries.includes(e))];
-    if (toUpsert.length > 0) await upsertEntries(lib.id, toUpsert);
+    const autoTagPatches = needsTagging
+      .filter((e) => storedById.has(e.id) && e.autoTags.length > 0)
+      .map((e) => ({ id: e.id, patch: { autoTags: e.autoTags } }));
+    await applyEntryChanges(lib.id, autoTagPatches, newEntries);
+    const pageProgress = relocations.length > 0 ? await getAllPageProgress() : allPageProgress;
 
     // Mark entries absent from the scan as missing — scan_library does a full
     // recursive walk so any path not found is gone from the library root.
@@ -699,7 +708,7 @@ function LibraryView({
     if (toRead.length > 0) {
       const pMap = new Map<string, number>();
       for (const entry of toRead) {
-        const page = allPageProgress.get(entry.currentPath) ?? 0;
+        const page = pageProgress.get(entry.currentPath) ?? 0;
         if (page > 0) pMap.set(entry.id, page);
       }
       setPageMap(pMap);
@@ -855,12 +864,11 @@ function LibraryView({
     // Open the file immediately — store writes are fire-and-forget so they don't
     // block the reader from opening while a background scan may be active.
     onOpen(entry.currentPath, onComplete, onPagesLoaded, entry.libraryId);
-    setLastOpenedAt(entry.id, entry.libraryId, now).catch(console.error);
+    markOpened(entry, now).catch(console.error);
     setEntries((prev) =>
       prev.map((e) => e.id === entry.id ? { ...e, lastOpenedAt: now } : e)
     );
     if (entry.readingState !== "completed") {
-      setReadingState(entry.id, entry.libraryId, "in_progress").catch(console.error);
       setEntries((prev) =>
         prev.map((e) => e.id === entry.id ? { ...e, readingState: "in_progress" as const } : e)
       );
@@ -937,20 +945,22 @@ function LibraryView({
   }, []);
 
   const handleMoveToFolder = useCallback(async (targetEntries: LibraryEntry[], targetFolder: string): Promise<MoveResult> => {
-    const rootPath = normalizePath(activeLib?.rootPath ?? "");
-    const destDir = targetFolder === "/" ? rootPath : `${rootPath}/${targetFolder}`;
+    if (!activeLib) return { conflicts: [], failed: targetEntries };
+    // Same separators as scan_library's paths, so the next scan recognizes the moved files.
+    const sep = activeLib.rootPath.includes("\\") ? "\\" : "/";
+    const subfolders = targetFolder === "/" ? [] : targetFolder.split("/");
+    const destDir = [activeLib.rootPath.replace(/[\\/]+$/, ""), ...subfolders].join(sep);
 
     if (targetFolder !== "/") {
       await mkdir(destDir, { recursive: true });
     }
 
-    const movedPaths = new Map<string, string>();
+    const moves: EntryMove[] = [];
     const conflicts: LibraryEntry[] = [];
     const failed: LibraryEntry[] = [];
     for (const entry of targetEntries) {
-      const newPath = `${destDir}/${entry.filename}`;
-      const normalizedCurrent = normalizePath(entry.currentPath);
-      if (normalizedCurrent === newPath) continue;
+      const newPath = `${destDir}${sep}${entry.filename}`;
+      if (normalizePath(entry.currentPath) === normalizePath(newPath)) continue;
       try {
         // rename() silently replaces an existing destination file.
         if (await exists(newPath)) {
@@ -963,9 +973,10 @@ function LibraryView({
         failed.push(entry);
         continue;
       }
-      await updateEntryPath(entry.id, entry.libraryId, newPath);
-      movedPaths.set(entry.id, newPath);
+      moves.push({ id: entry.id, from: entry.currentPath, to: newPath });
     }
+    await relocateEntries(activeLib.id, moves, { overwriteProgress: true });
+    const movedPaths = new Map(moves.map(({ id, to }) => [id, to]));
 
     setEntries((prev) =>
       prev.map((e) => movedPaths.has(e.id) ? { ...e, currentPath: movedPaths.get(e.id)! } : e)
@@ -993,21 +1004,19 @@ function LibraryView({
 
     const oldId = entry.id;
     const newId = makeEntryId(newFilename, entry.sizeBytes);
-    const newEntry: LibraryEntry = {
-      ...entry,
+    const renamed = {
       id: newId,
       filename: newFilename,
       currentPath: newPath,
       autoTags: parseAutoTags(newFilename),
     };
 
-    await removeEntry(oldId, entry.libraryId);
-    await upsertEntry(newEntry);
+    await renameEntry(oldId, entry.libraryId, renamed);
     await renameEntryMeta(oldId, newId);
-    await migrateReadingProgress(entry.currentPath, newPath);
+    await migrateReadingProgress([{ from: entry.currentPath, to: newPath }], { overwriteProgress: true });
     await clearThumbnailDiskCache([oldId]);
 
-    setEntries((prev) => prev.map((e) => e.id === oldId ? newEntry : e));
+    setEntries((prev) => prev.map((e) => e.id === oldId ? { ...e, ...renamed } : e));
     setSelectedIds((prev) => {
       if (!prev.has(oldId)) return prev;
       const next = new Set(prev);
@@ -1157,7 +1166,7 @@ function LibraryView({
   }, [persistCustomTagUpdates]);
 
   const handleResolveLocation = useCallback(async (entry: LibraryEntry, chosenPath: string) => {
-    await updateEntryPath(entry.id, entry.libraryId, chosenPath);
+    await relocateEntries(entry.libraryId, [{ id: entry.id, from: entry.currentPath, to: chosenPath }]);
     setAmbiguousCandidates((prev) => {
       const next = new Map(prev);
       next.delete(entry.id);
@@ -1335,6 +1344,10 @@ function LibraryView({
       await deleteEntryMeta(toForget);
     }
 
+    // A scan still running for it is superseded, so it no longer clears its own flags.
+    scanGenRef.current++;
+    scanRef.current = false;
+    setScanning(false);
     await removeLibrary(removedId);
     setLibraries(remaining);
     setActiveLibId(remaining.length > 0 ? remaining[0].id : null);
@@ -1342,35 +1355,46 @@ function LibraryView({
     setNotFoundIds(new Set());
   }, [activeLib, libraries, keepDataOnRemove]);
 
-  // Background page-count scan: processes entries without totalPages one at a time.
+  // Background page-count scan: counts entries without totalPages one at a time and saves the
+  // results in batches, since every save rewrites the whole library.
   useEffect(() => {
     if (bgScanQueue.length === 0) return;
-    bgScanCancelRef.current = false;
+    let cancelled = false;
+    const { libraryId } = bgScanQueue[0];
+    let counts = new Map<string, number>();
+    let lastFlush = Date.now();
+
+    const flush = async () => {
+      const batch = counts;
+      counts = new Map();
+      lastFlush = Date.now();
+      if (batch.size === 0) return;
+      await applyEntryChanges(libraryId, [...batch].map(([id, totalPages]) => ({ id, patch: { totalPages } })));
+      setEntries((prev) =>
+        prev.map((e) => batch.has(e.id) ? { ...e, totalPages: batch.get(e.id) } : e)
+      );
+    };
 
     (async () => {
       for (const entry of bgScanQueue) {
-        if (bgScanCancelRef.current) break;
+        if (cancelled) break;
         try {
           const count = await countPages(entry);
-          if (bgScanCancelRef.current) break;
-          if (count !== null) {
-            await setTotalPages(entry.id, entry.libraryId, count);
-            setEntries((prev) =>
-              prev.map((e) => e.id === entry.id ? { ...e, totalPages: count } : e)
-            );
-          }
+          if (count !== null) counts.set(entry.id, count);
         } catch {
           // skip entries that fail (not found, unsupported, etc.)
         }
+        if (Date.now() - lastFlush >= PAGE_COUNT_FLUSH_MS) await flush().catch(console.error);
       }
+      await flush().catch(console.error);
     })();
 
-    return () => { bgScanCancelRef.current = true; };
+    return () => { cancelled = true; };
   }, [bgScanQueue]);
 
   const handleRefreshMetadata = useCallback(async () => {
     if (!activeLibId) return;
-    bgScanCancelRef.current = true;
+    setBgScanQueue([]);
     await clearAllTotalPages(activeLibId);
     const ids = entriesRef.current.map((e) => e.id);
     await clearThumbnailDiskCache(ids);
