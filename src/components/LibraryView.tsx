@@ -209,6 +209,21 @@ function RenameModal({
   );
 }
 
+// Entries a move left in place: the name is taken in the destination, or the disk operation failed.
+type MoveResult = { conflicts: LibraryEntry[]; failed: LibraryEntry[] };
+
+function UnmovedList({ message, entries }: { message: string; entries: LibraryEntry[] }) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="text-xs" style={{ color: "var(--color-danger)" }}>
+      <p>{message}</p>
+      <ul className="mt-1 max-h-24 overflow-y-auto">
+        {entries.map((e) => <li key={e.id} className="truncate" title={e.filename}>{e.filename}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 function MoveFolderModal({
   entries,
   folders,
@@ -219,28 +234,46 @@ function MoveFolderModal({
   entries: LibraryEntry[];
   folders: string[];
   rootPath: string;
-  onMove: (entries: LibraryEntry[], folder: string) => void;
+  onMove: (entries: LibraryEntry[], folder: string) => Promise<MoveResult>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const [unmoved, setUnmoved] = useState<MoveResult>({ conflicts: [], failed: [] });
+  const [busy, setBusy] = useState(false);
+
+  async function handleMove(folder: string) {
+    setBusy(true);
+    setUnmoved({ conflicts: [], failed: [] });
+    try {
+      setUnmoved(await onMove(entries, folder));
+    } catch (err) {
+      console.error("[move]", err);
+      setUnmoved({ conflicts: [], failed: entries });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const currentFolders = new Set(entries.map((e) => getRelativeFolder(e.currentPath, rootPath)));
   const destinations = folders.filter((f) => !currentFolders.has(f));
 
   return (
-    <Modal onClose={onClose}>
+    <Modal onClose={busy ? () => {} : onClose}>
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
           {t("library.moveToFolderTitle")}
         </h2>
         <button
           onClick={onClose}
+          disabled={busy}
           className="text-lg leading-none opacity-60 hover:opacity-100"
           style={{ color: "var(--text-muted)" }}
         >
           ×
         </button>
       </div>
+      <UnmovedList message={t("library.moveExists")} entries={unmoved.conflicts} />
+      <UnmovedList message={t("library.moveFailed")} entries={unmoved.failed} />
       {destinations.length === 0 ? (
         <p className="text-xs py-2" style={{ color: "var(--text-muted)" }}>
           {t("library.moveNoDestinations")}
@@ -255,7 +288,8 @@ function MoveFolderModal({
             return (
               <button
                 key={folder}
-                onClick={() => onMove(entries, folder)}
+                onClick={() => handleMove(folder)}
+                disabled={busy}
                 title={isRoot ? undefined : folder}
                 className="group flex items-center gap-2 text-left text-xs py-2 pr-3 rounded border-l-2 border-transparent transition-colors hover:bg-[var(--bg-tab-active)] hover:border-[var(--color-selection)]"
                 style={{ color: "var(--text-primary)", paddingLeft }}
@@ -836,15 +870,15 @@ function LibraryView({
   const handleItemClick = useCallback((entry: LibraryEntry, e: MouseEvent) => {
     if (e.ctrlKey && e.shiftKey) {
       const last = lastCtrlSelectedIdRef.current;
-      if (!last) {
+      const sortedList = sortedRef.current;
+      const startIdx = sortedList.findIndex((s) => s.id === last);
+      if (startIdx === -1 || !last || !selectedIdsRef.current.has(last)) {
         setSelectedIds((prev) => new Set([...prev, entry.id]));
         lastCtrlSelectedIdRef.current = entry.id;
         return;
       }
-      const sortedList = sortedRef.current;
-      const startIdx = sortedList.findIndex((s) => s.id === last);
       const endIdx = sortedList.findIndex((s) => s.id === entry.id);
-      if (startIdx === -1 || endIdx === -1) return;
+      if (endIdx === -1) return;
       const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
       const rangeIds = sortedList.slice(lo, hi + 1).map((s) => s.id);
       setSelectedIds((prev) => new Set([...prev, ...rangeIds]));
@@ -902,7 +936,7 @@ function LibraryView({
     setEntries((prev) => prev.map((e) => e.id === entry.id ? { ...e, rating } : e));
   }, []);
 
-  const handleMoveToFolder = useCallback(async (targetEntries: LibraryEntry[], targetFolder: string) => {
+  const handleMoveToFolder = useCallback(async (targetEntries: LibraryEntry[], targetFolder: string): Promise<MoveResult> => {
     const rootPath = normalizePath(activeLib?.rootPath ?? "");
     const destDir = targetFolder === "/" ? rootPath : `${rootPath}/${targetFolder}`;
 
@@ -911,11 +945,24 @@ function LibraryView({
     }
 
     const movedPaths = new Map<string, string>();
+    const conflicts: LibraryEntry[] = [];
+    const failed: LibraryEntry[] = [];
     for (const entry of targetEntries) {
       const newPath = `${destDir}/${entry.filename}`;
       const normalizedCurrent = normalizePath(entry.currentPath);
       if (normalizedCurrent === newPath) continue;
-      await rename(entry.currentPath, newPath);
+      try {
+        // rename() silently replaces an existing destination file.
+        if (await exists(newPath)) {
+          conflicts.push(entry);
+          continue;
+        }
+        await rename(entry.currentPath, newPath);
+      } catch (err) {
+        console.error("[move]", err);
+        failed.push(entry);
+        continue;
+      }
       await updateEntryPath(entry.id, entry.libraryId, newPath);
       movedPaths.set(entry.id, newPath);
     }
@@ -923,7 +970,9 @@ function LibraryView({
     setEntries((prev) =>
       prev.map((e) => movedPaths.has(e.id) ? { ...e, currentPath: movedPaths.get(e.id)! } : e)
     );
-    setMoveFolderTarget(null);
+    const unmoved = [...conflicts, ...failed];
+    setMoveFolderTarget(unmoved.length > 0 ? unmoved : null);
+    return { conflicts, failed };
   }, [activeLib]);
 
   // Renames the file on disk and migrates every id-/path-keyed record, since the
@@ -1420,6 +1469,13 @@ function LibraryView({
   });
 
   const hiddenMatchCount = searchMatches.length - filtered.length;
+
+  // Bulk actions (delete, move, tags) run on the whole selection, so it never holds entries that aren't listed.
+  if (selectedIds.size > 0) {
+    const listedIds = new Set(filtered.map((e) => e.id));
+    const stillListed = [...selectedIds].filter((id) => listedIds.has(id));
+    if (stillListed.length < selectedIds.size) setSelectedIds(new Set(stillListed));
+  }
 
   // Clearing the text ends the "whole library" bypass, so the filters come back as they were.
   const handleSearchChange = (value: string) => {

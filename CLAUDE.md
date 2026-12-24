@@ -379,6 +379,12 @@ modal shells carry those attributes for this). Both are off when the target is a
 merges `lastOpenedAt`/`totalPages` from the store into its live baseline (sibling nav and other windows only write
 the store).
 
+**Selection:** `selectedIds` only ever holds listed entries: whatever the search, a filter or a library switch hides is
+dropped from it during render, because bulk actions (delete, move, tags) run on the whole selection.
+
+**Move to folder:** `handleMoveToFolder` never overwrites: entries whose name already exists in the destination stay
+put, a disk error on one file doesn't stop the rest, and `MoveFolderModal` stays open listing both (`rename` replaces existing files silently).
+
 **Search bypass ("Whole library"):**
 - While the search box has text and any filter (folders/tags/favorites) is active, a toggle next to it (`searchAllLibrary`, session-only) makes the search match against all entries, ignoring those filters. The filter state itself is never touched — only bypassed — and `handleSearchChange` resets the toggle when the text is cleared (also on library switch), so filters come back as they were. The button shows `+N` = matches hidden by the filters.
 

@@ -57,6 +57,8 @@
     "renameInvalid": "The name contains invalid characters.",
     "renameExists": "A file with that name already exists.",
     "copyFilename": "Copy filename",
+    "moveExists": "The destination folder already has a file with that name. Not moved:",
+    "moveFailed": "Could not be moved:",
     "moveToFolderTitle": "Move to folder",
     "rootFolder": "Root",
     "moveNoDestinations": "No other folders available",
