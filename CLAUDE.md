@@ -166,9 +166,9 @@ src/
     index.ts                    detectKind(path) + loadPages(path) dispatcher. epub, like pdf, is
                                   detected here but handled separately by the caller (not via loadPages).
     loadCbz.ts                  CBZ/ZIP: invoke('list_cbz_pages') → one `kreader://` URL per entry
-    loadCbr.ts                  CBR/RAR via invoke('extract_cbr_to_dir') → asset-protocol URLs + tempDir
+    loadCbr.ts                  CBR/RAR via invoke('extract_cbr_to_dir') → sorted asset-protocol URLs + tempDir
     loadImageFolder.ts          Single image → whole folder as asset-protocol URLs, sorted numerically
-    types.ts                    IMAGE_EXTS (+ IMAGE_EXTS_SET), extOf, mimeForExt, LoaderResult.
+    types.ts                    IMAGE_EXTS (+ IMAGE_EXTS_SET), comparePageNames, extOf, mimeForExt, LoaderResult.
                                   Single source of truth for image extensions/MIME used across loaders,
                                   thumbnails, countPages, and the reader shortcuts.
   types/
@@ -400,12 +400,12 @@ put, a disk error on one file doesn't stop the rest, and `MoveFolderModal` stays
 
 **Thumbnails (`utils/thumbnails.ts`):**
 - In-memory cache (deduplicates concurrent requests per session).
-- Disk cache in `appCacheDir()/kreader-thumbnails-v2/`, keyed by entry ID, stored as JPEG. The dir name is versioned:
+- Disk cache in `appCacheDir()/kreader-thumbnails-v3/`, keyed by entry ID, stored as JPEG. The dir name is versioned:
   bump it (and add the old name to `LEGACY_THUMBNAIL_CACHE_SUBDIRS`, deleted on first use) whenever generation changes.
 - `resizeBlob` crops images taller than the 2:3 cover to their top before scaling, so webtoon strips stay sharp
   instead of shrinking to a few pixels wide.
 - Concurrent generation limited to `MAX_CONCURRENT = 4` via semaphore.
-- Cover extraction: `extract_cbz_cover` / `extract_cbr_cover` (Rust IPC, raw bytes), `pdfjs` for PDF (by URL via `convertFileSrc`, so only the first page is fetched — never the whole file), direct `readFile` for images.
+- Cover extraction: CBZ fetches its first page URL (`loadPages`), CBR goes through `list_cbr_pages` + `extract_cbr_cover` (Rust IPC, raw bytes); both sort with `comparePageNames` (`loaders/types.ts`), so the cover is always the page the reader shows first. `pdfjs` for PDF (by URL via `convertFileSrc`, so only the first page is fetched — never the whole file), direct `readFile` for images.
 
 ### Rust backend (`src-tauri/src/`)
 
@@ -414,10 +414,10 @@ put, a disk error on one file doesn't stop the rest, and `MoveFolderModal` stays
   - `take_window_file` — returns (and clears) the `PendingFile` (`{ path, library_id }`) the calling window should open on mount, looked up by its label in the `PendingFiles` map. `library_id` is `None` for CLI / file-association launches and `Some` when the window was spawned from the library "Open in new window" action (lets that window keep library reading state in sync — see Library system). The initial `main` window's entry is seeded from the CLI argument in `setup()`; windows spawned by `open_new_window` or the single-instance callback seed their own entry. Returns `None` once consumed.
   - `open_new_window(path?, libraryId?)` — spawns a new app window in the current process (label `reader-{n}`), optionally pre-loading `path` (with `libraryId` when the file is a library entry). Used by the NavBar "New window" button (no args) and the library "Open in new window" context-menu action (path + libraryId).
   - `list_cbz_pages(path)` — image entry names of a CBZ/ZIP, read from the central directory only. The frontend sorts them and turns each into a `kreader://` page URL (see Page delivery).
-  - `extract_cbr_to_dir(path)` — unpacks a CBR/RAR into `app_cache_dir()/kreader-cbr/<hash-of-path>/`, one entry at a time, and returns `{ dir, pages }` (absolute paths, ordered by entry name). Memory stays flat: unrar writes straight to disk.
-  - `extract_cbr_cover(path)` — returns only the first image from a CBR/RAR (for thumbnails). Stops after first image found.
-  - `extract_cbz_cover(path)` — returns only the first image from a CBZ/ZIP (alphabetically sorted); reads only the central directory + one compressed entry.
-  - `extract_epub_cover(path)` — returns the cover image from an EPUB (for thumbnails). Reads container.xml → OPF (parsed by lightweight string scanning, no XML crate) → cover href (EPUB3 `properties="cover-image"`, then EPUB2 `<meta name="cover">`, then first image item), then the single cover entry. Same binary layout as extract_cbz_cover.
+  - `extract_cbr_to_dir(path)` — unpacks a CBR/RAR into `app_cache_dir()/kreader-cbr/<hash-of-path>/`, one entry at a time, and returns `{ dir, pages }` (`pages` = `{ name, path }[]` in archive order; the frontend sorts them by name). Memory stays flat: unrar writes straight to disk.
+  - `list_cbr_pages(path)` — image entry names of a CBR/RAR, from the headers only.
+  - `extract_cbr_cover(path, entry)` — returns that one image from a CBR/RAR (for thumbnails).
+  - `extract_epub_cover(path)` — returns the cover image from an EPUB (for thumbnails). Reads container.xml → OPF (parsed by lightweight string scanning, no XML crate) → cover href (EPUB3 `properties="cover-image"`, then EPUB2 `<meta name="cover">`, then first image item), then the single cover entry. Same binary layout as extract_cbr_cover.
   - `scan_library(root)` — recursive directory walk returning `ScannedFile[]` (path, filename, size_bytes, modified_secs) for all supported extensions.
   - `list_subdirs(root)` — recursive walk returning all subdirectory paths relative to root (`"/"` for root itself, `"Leído"`, `"Leído/Archivado"`, etc.). Used by the "Move to folder" context menu action.
   - `trash_file(path)` — sends a file to the OS trash via the `trash` crate; falls back to permanent deletion if trash is unavailable.
@@ -431,7 +431,7 @@ All commands return `Result<T, String>`. Large binary data (images) is returned 
 
 `lib.rs` also registers the `kreader` URI scheme (see Page delivery) — that one is a protocol handler, not a command, so it isn't in `invoke_handler![]`. Its parsing + zip lookup is covered by the `cargo test` in the file's `mod tests`.
 
-**Binary response layout** (used by `extract_cbr_cover`, `extract_cbz_cover`, `extract_epub_cover`):
+**Binary response layout** (used by `extract_cbr_cover`, `extract_epub_cover`):
 ```
 u32 LE  count
 for each image:

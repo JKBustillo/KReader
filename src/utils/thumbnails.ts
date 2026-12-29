@@ -4,12 +4,12 @@ import { readFile, writeFile, mkdir, exists, remove } from "@tauri-apps/plugin-f
 import * as pdfjsLib from "pdfjs-dist";
 import PDFWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
-import { detectKind, extOf, mimeForExt } from "../loaders";
+import { comparePageNames, detectKind, extOf, loadPages, mimeForExt } from "../loaders";
 import type { LibraryEntry } from "../types/library";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFWorkerUrl;
 
-// Parses the binary layout shared by extract_cbz_cover and extract_cbr_cover:
+// Parses the binary layout shared by extract_cbr_cover and extract_epub_cover:
 //   u32 LE count | u8 mimeLen | mime bytes | u32 LE dataLen | image bytes
 function parseCoverResponse(buffer: ArrayBuffer): Blob | null {
   const view = new DataView(buffer);
@@ -35,8 +35,8 @@ const THUMBNAIL_MAX_HEIGHT = 420;
 const THUMBNAIL_ASPECT = THUMBNAIL_MAX_HEIGHT / THUMBNAIL_MAX_WIDTH;
 // Bump the version whenever the generation changes so stale covers regenerate;
 // the previous dirs are deleted on first use.
-const THUMBNAIL_CACHE_SUBDIR = "kreader-thumbnails-v2";
-const LEGACY_THUMBNAIL_CACHE_SUBDIRS = ["kreader-thumbnails"];
+const THUMBNAIL_CACHE_SUBDIR = "kreader-thumbnails-v3";
+const LEGACY_THUMBNAIL_CACHE_SUBDIRS = ["kreader-thumbnails", "kreader-thumbnails-v2"];
 const MAX_CONCURRENT = 4;
 
 // --- In-memory cache (deduplicates concurrent requests per session) ---
@@ -138,12 +138,17 @@ function resizeBlob(blob: Blob): Promise<Blob | null> {
 // --- Cover extractors (return Blob | null) ---
 
 async function getCbzCover(path: string): Promise<Blob | null> {
-  const buffer = await invoke<ArrayBuffer>("extract_cbz_cover", { path });
-  return parseCoverResponse(buffer);
+  const { pages } = await loadPages(path);
+  // no-store: a library's worth of full-size covers would push real pages out of the webview cache.
+  const response = await fetch(pages[0], { cache: "no-store" });
+  return response.ok ? response.blob() : null;
 }
 
 async function getCbrCover(path: string): Promise<Blob | null> {
-  const buffer = await invoke<ArrayBuffer>("extract_cbr_cover", { path });
+  const names = await invoke<string[]>("list_cbr_pages", { path });
+  if (names.length === 0) return null;
+  const [entry] = names.sort(comparePageNames);
+  const buffer = await invoke<ArrayBuffer>("extract_cbr_cover", { path, entry });
   return parseCoverResponse(buffer);
 }
 

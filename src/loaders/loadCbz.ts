@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { LoaderResult } from "./types";
+import { comparePageNames, type LoaderResult } from "./types";
 
 // Custom URI scheme served by the Rust `cbz_page_response` handler: one request
 // per page, decompressing a single entry out of the archive. Must match
@@ -14,7 +14,7 @@ export async function loadCbz(path: string): Promise<LoaderResult> {
   const base = convertFileSrc(path, PAGE_PROTOCOL);
 
   const pages = names
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .sort(comparePageNames)
     .map((name) => `${base}?${ENTRY_QUERY_KEY}=${encodeURIComponent(name)}`);
 
   return { pages };

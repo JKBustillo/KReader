@@ -24,6 +24,10 @@ export function mimeForExt(ext: string): string {
   return MIME_BY_EXT[ext] ?? DEFAULT_IMAGE_MIME;
 }
 
+const pageNameCollator = new Intl.Collator(undefined, { numeric: true });
+
+export const comparePageNames = pageNameCollator.compare;
+
 export type LoaderResult = {
   pages: string[];
   pageNames?: string[];

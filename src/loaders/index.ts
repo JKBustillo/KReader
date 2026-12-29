@@ -1,9 +1,9 @@
 import { loadCbz } from "./loadCbz";
 import { loadCbr } from "./loadCbr";
 import { loadImageFolder } from "./loadImageFolder";
-import { IMAGE_EXTS, IMAGE_EXTS_SET, extOf, mimeForExt, type LoaderResult } from "./types";
+import { IMAGE_EXTS, IMAGE_EXTS_SET, comparePageNames, extOf, mimeForExt, type LoaderResult } from "./types";
 
-export { IMAGE_EXTS, IMAGE_EXTS_SET, extOf, mimeForExt };
+export { IMAGE_EXTS, IMAGE_EXTS_SET, comparePageNames, extOf, mimeForExt };
 export type { LoaderResult };
 
 export type FileKind = "cbz" | "cbr" | "pdf" | "epub" | "image" | "unsupported";

@@ -8,7 +8,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
@@ -47,9 +47,10 @@ fn image_mime(lower_name: &str) -> &'static str {
 }
 
 // An archive entry is a page when its (lowercased) name ends in a supported
-// image extension.
+// image extension. macOS archives also hold a "._<name>" metadata file per image.
 fn is_image_name(lower_name: &str) -> bool {
-    IMAGE_EXTS.iter().any(|ext| lower_name.ends_with(ext))
+    let file_name = lower_name.rsplit(['/', '\\']).next().unwrap_or(lower_name);
+    !file_name.starts_with("._") && IMAGE_EXTS.iter().any(|ext| file_name.ends_with(ext))
 }
 
 // A file queued for a window to open on mount, plus the optional library it
@@ -131,12 +132,18 @@ async fn open_new_window(app: tauri::AppHandle, path: Option<String>, library_id
     create_reader_window(&app, path, library_id)
 }
 
-// Absolute paths of a CBR's unpacked pages, plus the directory holding them so
-// the frontend can delete it once the archive is closed.
+#[derive(serde::Serialize)]
+struct ExtractedPage {
+    name: String,
+    path: String,
+}
+
+// A CBR's unpacked pages, plus the directory holding them so the frontend can
+// delete it once the archive is closed.
 #[derive(serde::Serialize)]
 struct ExtractedArchive {
     dir: String,
-    pages: Vec<String>,
+    pages: Vec<ExtractedPage>,
 }
 
 fn cbr_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -153,11 +160,11 @@ fn cache_key(path: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-// Unpacks a CBR/RAR to a directory under app_cache_dir and returns the page
-// file paths. RAR is a streaming format (no random access to entries), so the
-// archive has to be walked once up front — but unrar writes each page straight
-// to disk, so peak memory stays flat regardless of archive size. The frontend
-// then loads each page from disk through the asset protocol instead of holding
+// Unpacks a CBR/RAR to a directory under app_cache_dir and returns the pages
+// in archive order (the frontend sorts them). RAR is a streaming format (no
+// random access to entries), so the archive has to be walked once up front — but
+// unrar writes each page straight to disk, so peak memory stays flat regardless
+// of archive size. The frontend then loads each page from disk through the asset protocol instead of holding
 // the whole comic in the WebView heap.
 #[tauri::command]
 fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedArchive, String> {
@@ -171,9 +178,7 @@ fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedAr
         .open_for_processing()
         .map_err(|e| e.to_string())?;
 
-    // Keyed by entry name so pages come back in alphabetical order, matching
-    // how the archive's own listing is sorted.
-    let mut pages: BTreeMap<String, String> = BTreeMap::new();
+    let mut pages: Vec<ExtractedPage> = Vec::new();
 
     while let Some(header) = archive.read_header().map_err(|e| e.to_string())? {
         let name = header.entry().filename.to_string_lossy().to_string();
@@ -190,7 +195,7 @@ fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedAr
                 width = EXTRACTED_PAGE_DIGITS
             ));
             archive = header.extract_to(&out).map_err(|e| e.to_string())?;
-            pages.insert(name, out.to_string_lossy().to_string());
+            pages.push(ExtractedPage { name, path: out.to_string_lossy().to_string() });
         } else {
             archive = header.skip().map_err(|e| e.to_string())?;
         }
@@ -203,7 +208,7 @@ fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedAr
 
     Ok(ExtractedArchive {
         dir: dir.to_string_lossy().to_string(),
-        pages: pages.into_values().collect(),
+        pages,
     })
 }
 
@@ -283,22 +288,33 @@ fn cbz_page_response(request: &HttpRequest<Vec<u8>>) -> HttpResponse<Vec<u8>> {
     }
 }
 
-// Extracts only the first image from a CBR/RAR archive using the same
-// binary layout as extract_cbr (count=1). Stops immediately after the
-// first image found — no need to scan the entire archive for a cover.
-#[tauri::command]
-fn extract_cbr_cover(path: String) -> Result<Response, String> {
+// Image entry names of a CBR/RAR, read from its headers only (no decompression).
+#[tauri::command(async)]
+fn list_cbr_pages(path: String) -> Result<Vec<String>, String> {
+    let archive = unrar::Archive::new(&path)
+        .open_for_listing()
+        .map_err(|e| e.to_string())?;
+    Ok(archive
+        .filter_map(|entry| entry.ok())
+        .filter(|header| header.is_file())
+        .map(|header| header.filename.to_string_lossy().to_string())
+        .filter(|name| is_image_name(&name.to_lowercase()))
+        .collect())
+}
+
+// Extracts a single image from a CBR/RAR, for the thumbnail. The frontend picks
+// the entry, so the cover is the page the reader shows first.
+#[tauri::command(async)]
+fn extract_cbr_cover(path: String, entry: String) -> Result<Response, String> {
     let mut archive = unrar::Archive::new(&path)
         .open_for_processing()
         .map_err(|e| e.to_string())?;
 
     while let Some(header) = archive.read_header().map_err(|e| e.to_string())? {
         let name = header.entry().filename.to_string_lossy().to_string();
-        let lower = name.to_lowercase();
-        let is_image = is_image_name(&lower);
 
-        if header.entry().is_file() && is_image {
-            let mime = image_mime(&lower);
+        if header.entry().is_file() && name == entry {
+            let mime = image_mime(&name.to_lowercase());
             let (data, _) = header.read().map_err(|e| e.to_string())?;
 
             let total = 4 + 1 + mime.len() + 4 + data.len();
@@ -315,56 +331,7 @@ fn extract_cbr_cover(path: String) -> Result<Response, String> {
         }
     }
 
-    Err("No images found in archive".into())
-}
-
-// Extracts only the first image (alphabetically) from a CBZ/ZIP archive.
-// Uses the zip crate so only the central directory + one compressed entry
-// are read — the full archive is never loaded into memory.
-// Returns the same binary layout as extract_cbr_cover (count=1).
-#[tauri::command]
-fn extract_cbz_cover(path: String) -> Result<Response, String> {
-    use std::io::Read;
-
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-
-    // Collect image entries from the central directory (no decompression yet).
-    let mut images: Vec<(String, usize)> = Vec::new();
-    for i in 0..archive.len() {
-        let name = {
-            let entry = archive.by_index(i).map_err(|e| e.to_string())?;
-            entry.name().to_string()
-        };
-        let lower = name.to_lowercase();
-        if is_image_name(&lower) {
-            images.push((name, i));
-        }
-    }
-
-    if images.is_empty() {
-        return Err("No images found in archive".into());
-    }
-
-    // Alphabetical sort handles zero-padded sequences (001.jpg, 002.jpg, …).
-    images.sort_by(|(a, _), (b, _)| a.to_lowercase().cmp(&b.to_lowercase()));
-
-    let (name, index) = &images[0];
-    let mime = image_mime(&name.to_lowercase());
-
-    let mut entry = archive.by_index(*index).map_err(|e| e.to_string())?;
-    let mut data = Vec::new();
-    entry.read_to_end(&mut data).map_err(|e| e.to_string())?;
-
-    let total = 4 + 1 + mime.len() + 4 + data.len();
-    let mut buf = Vec::with_capacity(total);
-    buf.extend_from_slice(&1u32.to_le_bytes());
-    buf.push(mime.len() as u8);
-    buf.extend_from_slice(mime.as_bytes());
-    buf.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    buf.extend_from_slice(&data);
-
-    Ok(Response::new(buf))
+    Err("Entry not found in archive".into())
 }
 
 // --- EPUB cover extraction helpers ---------------------------------------
@@ -500,7 +467,7 @@ fn resolve_zip_path(opf_path: &str, href: &str) -> String {
 
 // Extracts the cover image from an EPUB for thumbnail generation. Reads only the
 // container.xml, the OPF, and the single cover entry — never the whole book.
-// Returns the same binary layout (count=1) as extract_cbz_cover.
+// Returns the same binary layout (count=1) as extract_cbr_cover.
 #[tauri::command]
 fn extract_epub_cover(path: String) -> Result<Response, String> {
     use std::io::Read;
@@ -670,20 +637,7 @@ fn count_pdf_pages(path: String) -> Result<u32, String> {
 
 #[tauri::command]
 fn count_cbr_pages(path: String) -> Result<u32, String> {
-    let archive = unrar::Archive::new(&path)
-        .open_for_listing()
-        .map_err(|e| e.to_string())?;
-    let count = archive
-        .filter_map(|entry| entry.ok())
-        .filter(|header| {
-            if !header.is_file() {
-                return false;
-            }
-            let lower = header.filename.to_string_lossy().to_lowercase();
-            is_image_name(&lower)
-        })
-        .count();
-    Ok(count as u32)
+    Ok(list_cbr_pages(path)?.len() as u32)
 }
 
 #[tauri::command]
@@ -780,7 +734,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![take_window_file, open_new_window, list_cbz_pages, extract_cbr_to_dir, extract_cbr_cover, extract_cbz_cover, extract_epub_cover, scan_library, list_subdirs, trash_file, count_cbz_pages, count_pdf_pages, count_cbr_pages, anilist_token_get, anilist_token_set, anilist_token_delete])
+        .invoke_handler(tauri::generate_handler![take_window_file, open_new_window, list_cbz_pages, list_cbr_pages, extract_cbr_to_dir, extract_cbr_cover, extract_epub_cover, scan_library, list_subdirs, trash_file, count_cbz_pages, count_pdf_pages, count_cbr_pages, anilist_token_get, anilist_token_set, anilist_token_delete])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -810,6 +764,8 @@ mod tests {
             // Name with a subfolder and a space: both survive URL encoding.
             writer.start_file("pages/002 b.png", options).unwrap();
             std::io::Write::write_all(&mut writer, b"PNGDATA").unwrap();
+            writer.start_file("__MACOSX/pages/._002 b.png", options).unwrap();
+            std::io::Write::write_all(&mut writer, b"ignored").unwrap();
             writer.start_file("notes.txt", options).unwrap();
             std::io::Write::write_all(&mut writer, b"ignored").unwrap();
             writer.finish().unwrap();
