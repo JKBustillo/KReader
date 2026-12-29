@@ -71,6 +71,8 @@
     "colPages": "Páginas",
     "pages": "páginas",
     "resultCount": "{{count}}",
+    "showItemCount": "Mostrar número de elementos",
+    "hideItemCount": "Ocultar número de elementos",
     "continueReading": "Continuar",
     "startReading": "Empezar",
     "upToDate": "Al día",

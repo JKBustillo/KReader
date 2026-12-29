@@ -40,6 +40,7 @@ A built-in collection manager for browsing large libraries:
 - **Sorting** — by name, size, date, last opened, or page count.
 - **Filtering** — by tags and by folders (recursive or direct-children-only), with union semantics.
 - **Search** — by file name. When filters are active, a **Whole library** button next to the search box (showing how many matches the filters are hiding) temporarily ignores the folder, tag and favorites filters; clearing the search text restores them as they were.
+- **Item count** — the number of listed files is shown next to the search box; click it to hide it, and click the `•••` left in its place to bring it back. The choice is remembered.
 - **Tags** — auto-parsed from filename brackets (e.g. `[Circle (Author)]`) plus your own custom tags, editable individually or in bulk. The tag input suggests your recently-assigned tags the moment you focus it, so common tags are one click away. From the tags filter you can also **manage tags library-wide**: rename, recolor or delete a custom tag across every comic at once (renaming into an existing tag merges them).
 - **Ratings** — 1–5 stars per entry.
 - **Favorites & reading state** — mark entries as favorite and as read / in-progress; filter to favorites only. The favorites filter is remembered per library between sessions, and a setting controls whether it respects the active folder filter (off by default, so favorites from every folder are shown).

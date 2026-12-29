@@ -28,7 +28,7 @@ import {
 import { getEntryMetaMap, backfillEntryMeta, deleteEntryMeta, renameEntryMeta, type EntryMeta } from "../utils/entryMetaStore";
 import { countPages } from "../utils/countPages";
 import { clearThumbnailDiskCache } from "../utils/thumbnails";
-import { getLibraryViewMode, saveLibraryViewMode, getSavedFolderFilter, saveFolderFilter, getFavoritesFilter, saveFavoritesFilter, getAniListPanelFolder, saveAniListPanelFolder, getKeepDataOnRemove, getLastLibraryId, saveLastLibraryId, getRecentTags, pushRecentTags, removeRecentTags } from "../utils/settingsStore";
+import { getLibraryViewMode, saveLibraryViewMode, getShowItemCount, saveShowItemCount, getSavedFolderFilter, saveFolderFilter, getFavoritesFilter, saveFavoritesFilter, getAniListPanelFolder, saveAniListPanelFolder, getKeepDataOnRemove, getLastLibraryId, saveLastLibraryId, getRecentTags, pushRecentTags, removeRecentTags } from "../utils/settingsStore";
 import { getAllPageProgress, migrateReadingProgress } from "../utils/readingProgressStore";
 import { parseAutoTags } from "../utils/parseTags";
 import { seriesFolderName, syncCompletedEntries } from "../utils/anilistSync";
@@ -501,6 +501,7 @@ function LibraryView({
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [viewMode, setViewMode] = useState<ViewMode>("details");
+  const [showItemCount, setShowItemCount] = useState(true);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -554,6 +555,7 @@ function LibraryView({
       setLibrariesLoaded(true);
     });
     getLibraryViewMode().then(setViewMode);
+    getShowItemCount().then(setShowItemCount);
     getRecentTags().then(setRecentTags);
   }, []);
 
@@ -561,6 +563,12 @@ function LibraryView({
     const next: ViewMode = viewMode === "details" ? "grid" : "details";
     setViewMode(next);
     saveLibraryViewMode(next);
+  };
+
+  const handleItemCountToggle = () => {
+    const next = !showItemCount;
+    setShowItemCount(next);
+    saveShowItemCount(next).catch(console.error);
   };
 
   const scanRef = useRef(false);
@@ -1836,9 +1844,14 @@ function LibraryView({
                 )}
               </button>
             )}
-            <span className="text-sm shrink-0 tabular-nums" style={{ color: "var(--text-secondary)" }}>
-              {t("library.resultCount", { count: filtered.length })}
-            </span>
+            <button
+              onClick={handleItemCountToggle}
+              title={showItemCount ? t("library.hideItemCount") : t("library.showItemCount")}
+              className="text-sm shrink-0 tabular-nums px-1 py-1 rounded transition-colors hover:bg-[var(--bg-tab-active)]"
+              style={{ color: showItemCount ? "var(--text-secondary)" : "var(--text-muted)" }}
+            >
+              {showItemCount ? t("library.resultCount", { count: filtered.length }) : "•••"}
+            </button>
           </div>
 
           {/* Column headers — details mode only */}

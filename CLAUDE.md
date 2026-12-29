@@ -294,6 +294,7 @@ fetches only pay off because the responses are cacheable.
   - `show-missing-files` — boolean, list entries whose file is gone from disk (marked not found, purgeable); when false they stay stored but hidden (default false).
   - `show-progress-bar` — boolean, show reading progress bar in library cards and rows (default false).
   - `show-page-count` — boolean, show page count on library cards (default false).
+  - `show-item-count` — boolean, show the number of listed entries next to the library search box (default true). Toggled by clicking it (`•••` when hidden).
   - `reader-page-bar` — boolean, show the comic reader's left-edge page bar (`PageProgressBar`, default true). Owned by `App.tsx`, passed to `Reader` as `showPageBar`.
   - `auto-backup` — boolean, enable automatic library backups on startup (default false).
   - `last-backup-at` — number, epoch-ms of the last auto-backup (throttle, default 0).
