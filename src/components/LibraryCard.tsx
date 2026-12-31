@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import AniListBadge from "./AniListBadge";
 import type { LibraryEntry } from "../types/library";
@@ -229,4 +229,4 @@ function LibraryCard({
   );
 }
 
-export default LibraryCard;
+export default memo(LibraryCard);

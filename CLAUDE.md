@@ -201,7 +201,9 @@ src/
     thumbnails.ts               Cover extraction (CBZ/CBR/PDF/EPUB/image) + disk+memory cache
                                   (EPUB cover via extract_epub_cover Rust IPC)
     parseTags.ts                Auto-tag parsing from filename brackets [Author (Circle)]
-    folderUtils.ts              Path helpers: getRelativeFolder(entryPath, rootPath), basename(path), normalizePath(path)
+    folderUtils.ts              Path helpers: getRelativeFolder(entryPath, rootPath), basename(path), dirname(path), normalizePath(path)
+    compareNames.ts             compareText / compareNatural: shared Intl.Collators. Use them to sort names instead of localeCompare
+                                  (~10x slower on a big list).
     scroll.ts                   Scroll-edge constants (SCROLL_EPSILON_PX, WHEEL_THROTTLE_MS, PAGE_SCROLL_FRACTION), ACTIVE_PAGE_ROOT_MARGIN (center-band active-page rootMargin, shared by Reader cascade + PDFCascade) + isAtTop/isAtBottom + readerKeyOf (Space → PageDown, Shift+Space → PageUp)
     appWindow.ts                APP_NAME + setWindowTitle(name?) → "${name} - KReader" or "KReader"
     readingProgressStore.ts     Owns all .reading-progress.dat keys (page/cascade/bookmarks/epub-cfi/
@@ -337,6 +339,10 @@ fetches only pay off because the responses are cacheable.
 - The UI stays usable while `scan_library` runs, so anything that changes files or entry identities (move, rename, delete, purge, resolve location, metadata refresh) goes through `changeFiles`: it takes turns with the reconciling step, and a scan that started before the change is repeated instead of undoing it.
 
 **Mounting model:** `App.tsx` keeps the home/library chrome mounted and renders the Reader/PDFReader and the loading spinner as **overlays** (the chrome gets `hidden` while `view === "reader"`, not unmounted). Once visited, `LibraryView` stays mounted for the session (`libraryMounted`), so its state, scroll position and warm in-memory thumbnail cache survive entering/leaving the reader — opening a comic and returning is instant. The `active` prop (`view === "library"`) tells `LibraryView` when it's the visible view (drives the background re-scan above).
+
+**Rendering big libraries:** every entry is in the DOM (no virtualization), so `LibraryDetailsRow` / `LibraryCard` are
+`memo`ized and skip layout off-screen (`content-visibility`). Two rules keep that working: never mutate an entry that is
+already in state (its row won't update; copy it), and pass rows only stable callbacks (read changing values through refs).
 
 **Missing files ("ghosts"):** entries absent from the scan go into `notFoundIds` but are never deleted automatically, so a file that comes back (same path, or relocated by filename+size) keeps everything, including `lastOpenedAt`/`addedAt` and the reading progress. Unless `show-missing-files` is on, `visibleEntries` drops them before search, filters and the tag/folder dropdowns; the purge-ghosts button follows the visible list, so it only appears while they're shown.
 

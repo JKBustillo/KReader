@@ -30,10 +30,11 @@ import { countPages } from "../utils/countPages";
 import { clearThumbnailDiskCache } from "../utils/thumbnails";
 import { getLibraryViewMode, saveLibraryViewMode, getShowItemCount, saveShowItemCount, getSavedFolderFilter, saveFolderFilter, getFavoritesFilter, saveFavoritesFilter, getAniListPanelFolder, saveAniListPanelFolder, getKeepDataOnRemove, getLastLibraryId, saveLastLibraryId, getRecentTags, pushRecentTags, removeRecentTags } from "../utils/settingsStore";
 import { getAllPageProgress, migrateReadingProgress } from "../utils/readingProgressStore";
+import { compareNatural, compareText } from "../utils/compareNames";
 import { parseAutoTags } from "../utils/parseTags";
 import { seriesFolderName, syncCompletedEntries } from "../utils/anilistSync";
 import { getSeriesLinks, setSeriesLink, type SeriesLink } from "../utils/anilistStore";
-import { getRelativeFolder, basename, normalizePath } from "../utils/folderUtils";
+import { getRelativeFolder, basename, dirname, normalizePath } from "../utils/folderUtils";
 import { pickContinueTarget } from "../utils/continueReading";
 import { LibraryDetailsRow, COL_WIDTHS, COL_STAR, COL_RATING } from "./LibraryDetailsRow";
 import LibraryCard from "./LibraryCard";
@@ -534,6 +535,11 @@ function LibraryView({
   selectedIdsRef.current = selectedIds;
   const entriesRef = useRef<LibraryEntry[]>(entries);
   entriesRef.current = entries;
+  // Read through refs so handleOpen and handleOpenAniList stay stable: every memoized row gets them.
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const seriesLinksRef = useRef(seriesLinks);
+  seriesLinksRef.current = seriesLinks;
   const contextMenuRef = useRef(contextMenu);
   contextMenuRef.current = contextMenu;
   const notFoundIdsRef = useRef<Set<string>>(notFoundIds);
@@ -635,7 +641,9 @@ function LibraryView({
 
     const newAmbiguous = new Map<string, string[]>();
     const relocations: EntryMove[] = [];
-    const updatedEntries = baseline.map((entry) => {
+    // Copies: the metadata overlay below edits them, and a memoized row ignores edits to an object it already has.
+    const updatedEntries = baseline.map((stored) => {
+      const entry = { ...stored };
       if (scannedByPath.has(entry.currentPath)) return entry;
       const matches = scannedPathsById.get(entry.id) ?? [];
       if (matches.length === 1) {
@@ -868,10 +876,10 @@ function LibraryView({
   // Linked folders open the series panel; unlinked ones the link search.
   const handleOpenAniList = useCallback((entry: LibraryEntry) => {
     const folderName = seriesFolderName(entry.currentPath);
-    if (seriesLinks[folderName]) setAniListPanelFolder(folderName);
+    if (seriesLinksRef.current[folderName]) setAniListPanelFolder(folderName);
     else setAniListLinkFolder(folderName);
     setContextMenu(null);
-  }, [seriesLinks]);
+  }, []);
 
   const handleSeriesLinkRefreshed = useCallback((folderName: string, link: SeriesLink) => {
     setSeriesLinks((prev) => ({ ...prev, [folderName]: link }));
@@ -913,7 +921,7 @@ function LibraryView({
     };
     // Open the file immediately — store writes are fire-and-forget so they don't
     // block the reader from opening while a background scan may be active.
-    onOpen(entry.currentPath, onComplete, onPagesLoaded, entry.libraryId);
+    onOpenRef.current(entry.currentPath, onComplete, onPagesLoaded, entry.libraryId);
     markOpened(entry, now).catch(console.error);
     setEntries((prev) =>
       prev.map((e) => e.id === entry.id ? { ...e, lastOpenedAt: now } : e)
@@ -923,7 +931,7 @@ function LibraryView({
         prev.map((e) => e.id === entry.id ? { ...e, readingState: "in_progress" as const } : e)
       );
     }
-  }, [onOpen]);
+  }, []);
 
   const handleItemClick = useCallback((entry: LibraryEntry, e: MouseEvent) => {
     if (e.ctrlKey && e.shiftKey) {
@@ -1507,7 +1515,7 @@ function LibraryView({
     return Array.from(set).sort((a, b) => {
       if (a === "/") return -1;
       if (b === "/") return 1;
-      return a.localeCompare(b);
+      return compareText(a, b);
     });
   }, [visibleEntries, activeLib]);
 
@@ -1518,11 +1526,15 @@ function LibraryView({
   const searchQuery = search.trim().toLowerCase();
   const hasActiveFilters = showFavoritesOnly || selectedTags.size > 0 || selectedFolders.size > 0;
   const bypassFilters = searchAllLibrary && searchQuery !== "";
-  const searchMatches = searchQuery === ""
-    ? visibleEntries
-    : visibleEntries.filter((e) => e.filename.toLowerCase().includes(searchQuery));
+  const searchMatches = useMemo(
+    () => searchQuery === ""
+      ? visibleEntries
+      : visibleEntries.filter((e) => e.filename.toLowerCase().includes(searchQuery)),
+    [visibleEntries, searchQuery],
+  );
 
-  const filtered = bypassFilters ? searchMatches : searchMatches.filter((e) => {
+  const rootPath = activeLib?.rootPath ?? "";
+  const filtered = useMemo(() => bypassFilters ? searchMatches : searchMatches.filter((e) => {
     if (showFavoritesOnly && !e.isFavorite) return false;
     if (selectedTags.size > 0) {
       const vals = new Set([...e.autoTags, ...e.customTags].map((t) => t.value));
@@ -1531,7 +1543,6 @@ function LibraryView({
       }
     }
     if (applyFolderFilter && selectedFolders.size > 0) {
-      const rootPath = activeLib?.rootPath ?? "";
       const entryFolder = getRelativeFolder(e.currentPath, rootPath);
       const matches = [...selectedFolders.entries()].some(([folder, mode]) => {
         if (mode === "full") {
@@ -1543,7 +1554,7 @@ function LibraryView({
       if (!matches) return false;
     }
     return true;
-  });
+  }), [searchMatches, bypassFilters, showFavoritesOnly, selectedTags, applyFolderFilter, selectedFolders, rootPath]);
 
   const hiddenMatchCount = searchMatches.length - filtered.length;
 
@@ -1562,23 +1573,18 @@ function LibraryView({
 
   const filteredGhosts = filtered.filter((e) => notFoundIds.has(e.id));
 
-  const sorted = [...filtered].sort((a, b) => {
+  const sorted = useMemo(() => [...filtered].sort((a, b) => {
     let cmp = 0;
     switch (sortField) {
-      case "name":   cmp = a.filename.localeCompare(b.filename, undefined, { numeric: true }); break;
+      case "name":   cmp = compareNatural(a.filename, b.filename); break;
       case "size":   cmp = a.sizeBytes - b.sizeBytes; break;
       case "date":   cmp = a.modifiedAt - b.modifiedAt; break;
-      case "folder": {
-        const fa = normalizePath(a.currentPath).lastIndexOf("/");
-        const fb = normalizePath(b.currentPath).lastIndexOf("/");
-        cmp = a.currentPath.slice(0, fa).localeCompare(b.currentPath.slice(0, fb));
-        break;
-      }
+      case "folder": cmp = compareText(dirname(a.currentPath), dirname(b.currentPath)); break;
       case "lastOpened": cmp = (a.lastOpenedAt ?? 0) - (b.lastOpenedAt ?? 0); break;
       case "pages":      cmp = (a.totalPages ?? 0) - (b.totalPages ?? 0); break;
     }
     return sortDir === "asc" ? cmp : -cmp;
-  });
+  }), [filtered, sortField, sortDir]);
 
   // Keep ref in sync for range-selection inside handleItemClick.
   sortedRef.current = sorted;

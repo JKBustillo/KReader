@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import AniListBadge from "./AniListBadge";
 import type { LibraryEntry, SortField } from "../types/library";
@@ -15,13 +15,11 @@ function formatSize(bytes: number): string {
   return `${bytes} B`;
 }
 
+const dateFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+
 function formatDate(secs: number): string {
   if (!secs) return "—";
-  return new Date(secs * 1000).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return dateFormat.format(secs * 1000);
 }
 
 function StarIcon({ filled }: { filled: boolean }) {
@@ -54,6 +52,12 @@ function RatingStars({ rating, onRate }: { rating: number | undefined; onRate: (
     </div>
   );
 }
+
+// Off-screen rows skip layout (contentVisibility), which makes sorting thousands of them bearable. Their
+// height is then this estimate, without padding and border, and their overflow is clipped, so the row
+// itself has to be as wide as its fixed columns, gaps and padding for a narrow window to scroll sideways.
+const ROW_CONTENT_HEIGHT = "1.25rem";
+const ROW_MIN_WIDTH = "54.5rem";
 
 // Column widths kept as constants so header and rows stay aligned.
 const COL_STAR = "w-6 shrink-0 flex items-center justify-center";
@@ -110,6 +114,9 @@ function LibraryDetailsRow({
       onContextMenu={(e) => { e.preventDefault(); onContextMenu(entry, e.clientX, e.clientY); }}
       className="relative flex items-center gap-4 px-4 py-2 text-sm border-b cursor-pointer select-none transition-colors hover:bg-[var(--bg-tab-active)]"
       style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: `auto ${ROW_CONTENT_HEIGHT}`,
+        minWidth: ROW_MIN_WIDTH,
         borderColor: "var(--border-nav)",
         opacity: notFound && !ambiguous ? 0.45 : 1,
         background: selected ? "var(--color-selection-bg)" : undefined,
@@ -176,4 +183,6 @@ function LibraryDetailsRow({
   );
 }
 
-export { COL_STAR, COL_RATING, COL_WIDTHS, LibraryDetailsRow };
+const MemoLibraryDetailsRow = memo(LibraryDetailsRow);
+
+export { COL_STAR, COL_RATING, COL_WIDTHS, MemoLibraryDetailsRow as LibraryDetailsRow };

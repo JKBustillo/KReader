@@ -1,7 +1,6 @@
 import { parseReadingUnit } from "./anilistParse";
+import { compareNatural } from "./compareNames";
 import { basename, normalizePath } from "./folderUtils";
-
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
 const folderOf = (path: string) => {
   const normalized = normalizePath(path);
@@ -27,7 +26,7 @@ export function sortByReadingOrder<T>(items: T[], pathOf: (item: T) => string): 
       const season = unit.kind === "chapter" ? (unit.season ?? 1) : 0;
       return { item, path, group: `${folderOf(path)}\0${unit.kind}\0${unit.series}`, season, order: unit.order };
     })
-    .sort((a, b) => byName(a.path, b.path));
+    .sort((a, b) => compareNatural(a.path, b.path));
 
   const groups = new Map<string, Keyed<T>[]>();
   for (const k of keyed) {
@@ -42,7 +41,7 @@ export function sortByReadingOrder<T>(items: T[], pathOf: (item: T) => string): 
     if (k.group === null) { result.push(k.item); continue; }
     const members = groups.get(k.group);
     if (!members) continue;
-    members.sort((a, b) => a.season - b.season || a.order - b.order || byName(a.path, b.path));
+    members.sort((a, b) => a.season - b.season || a.order - b.order || compareNatural(a.path, b.path));
     for (const m of members) result.push(m.item);
     groups.delete(k.group);
   }

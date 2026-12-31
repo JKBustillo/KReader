@@ -3,6 +3,11 @@ export function basename(path: string): string {
   return path.split(/[/\\]/).pop() ?? "";
 }
 
+/** Folder part of a path, without the trailing separator. */
+export function dirname(path: string): string {
+  return path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+}
+
 /** Convert Windows backslashes to forward slashes for consistent comparisons. */
 export function normalizePath(path: string): string {
   return path.replace(/\\/g, "/");

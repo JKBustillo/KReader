@@ -1,3 +1,5 @@
+import { compareNatural } from "../utils/compareNames";
+
 export const IMAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif"] as const;
 
 export const IMAGE_EXTS_SET: Set<string> = new Set(IMAGE_EXTS);
@@ -24,9 +26,7 @@ export function mimeForExt(ext: string): string {
   return MIME_BY_EXT[ext] ?? DEFAULT_IMAGE_MIME;
 }
 
-const pageNameCollator = new Intl.Collator(undefined, { numeric: true });
-
-export const comparePageNames = pageNameCollator.compare;
+export const comparePageNames = compareNatural;
 
 export type LoaderResult = {
   pages: string[];
