@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const READER_WINDOW_LABEL_PREFIX: &str = "reader-";
@@ -153,28 +153,45 @@ fn cbr_cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
-// Stable, filesystem-safe directory name for an archive path.
-fn cache_key(path: &str) -> String {
+// Directory name for one extraction. The counter keeps two opens of the same
+// archive apart (each deletes its own when closed); the hash keeps different
+// archives from sharing page URLs, which the webview may have cached.
+fn extraction_dir_name(path: &str) -> String {
+    static NEXT_EXTRACTION: AtomicU32 = AtomicU32::new(0);
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    let n = NEXT_EXTRACTION.fetch_add(1, Ordering::Relaxed);
+    format!("{:016x}-{}", hasher.finish(), n)
 }
 
-// Unpacks a CBR/RAR to a directory under app_cache_dir and returns the pages
+// Unpacks a CBR/RAR to its own directory under app_cache_dir (grouped by window,
+// so closing the window can drop them all) and returns the pages
 // in archive order (the frontend sorts them). RAR is a streaming format (no
 // random access to entries), so the archive has to be walked once up front — but
 // unrar writes each page straight to disk, so peak memory stays flat regardless
 // of archive size. The frontend then loads each page from disk through the asset protocol instead of holding
 // the whole comic in the WebView heap.
-#[tauri::command]
-fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedArchive, String> {
-    let dir = cbr_cache_root(&app)?.join(cache_key(&path));
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    }
+#[tauri::command(async)]
+fn extract_cbr_to_dir(app: tauri::AppHandle, window: tauri::Window, path: String) -> Result<ExtractedArchive, String> {
+    let dir = cbr_cache_root(&app)?.join(window.label()).join(extraction_dir_name(&path));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    let mut archive = unrar::Archive::new(&path)
+    // unrar recreates the directory if closing the window deleted it mid-extraction.
+    let result = unpack_cbr_pages(&path, &dir).and_then(|pages| {
+        app.get_webview_window(window.label()).ok_or("Window closed while unpacking")?;
+        Ok(pages)
+    });
+    match result {
+        Ok(pages) => Ok(ExtractedArchive { dir: dir.to_string_lossy().to_string(), pages }),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
+}
+
+fn unpack_cbr_pages(path: &str, dir: &Path) -> Result<Vec<ExtractedPage>, String> {
+    let mut archive = unrar::Archive::new(path)
         .open_for_processing()
         .map_err(|e| e.to_string())?;
 
@@ -202,20 +219,15 @@ fn extract_cbr_to_dir(app: tauri::AppHandle, path: String) -> Result<ExtractedAr
     }
 
     if pages.is_empty() {
-        let _ = std::fs::remove_dir_all(&dir);
         return Err("No images found in archive".into());
     }
-
-    Ok(ExtractedArchive {
-        dir: dir.to_string_lossy().to_string(),
-        pages,
-    })
+    Ok(pages)
 }
 
 // Image entry names of a CBZ/ZIP, read from the central directory only (no
 // decompression). The frontend sorts them and turns each into a PAGE_PROTOCOL
 // URL, so pages are decompressed one at a time, on demand.
-#[tauri::command]
+#[tauri::command(async)]
 fn list_cbz_pages(path: String) -> Result<Vec<String>, String> {
     let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
@@ -468,7 +480,7 @@ fn resolve_zip_path(opf_path: &str, href: &str) -> String {
 // Extracts the cover image from an EPUB for thumbnail generation. Reads only the
 // container.xml, the OPF, and the single cover entry — never the whole book.
 // Returns the same binary layout (count=1) as extract_cbr_cover.
-#[tauri::command]
+#[tauri::command(async)]
 fn extract_epub_cover(path: String) -> Result<Response, String> {
     use std::io::Read;
 
@@ -522,7 +534,7 @@ const SUPPORTED_EXTS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "webp", "bmp", "avif",
 ];
 
-#[tauri::command]
+#[tauri::command(async)]
 fn scan_library(root: String) -> Result<Vec<ScannedFile>, String> {
     let mut results = Vec::new();
     let mut dirs: Vec<PathBuf> = vec![PathBuf::from(&root)];
@@ -581,7 +593,7 @@ fn scan_library(root: String) -> Result<Vec<ScannedFile>, String> {
     Ok(results)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_subdirs(root: String) -> Result<Vec<String>, String> {
     let root_path = PathBuf::from(&root);
     let mut result = vec!["/".to_string()];
@@ -611,7 +623,7 @@ fn list_subdirs(root: String) -> Result<Vec<String>, String> {
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn count_cbz_pages(path: String) -> Result<u32, String> {
     let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
     let archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
@@ -629,13 +641,13 @@ fn count_cbz_pages(path: String) -> Result<u32, String> {
     Ok(count as u32)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn count_pdf_pages(path: String) -> Result<u32, String> {
     let doc = lopdf::Document::load(&path).map_err(|e| e.to_string())?;
     Ok(doc.get_pages().len() as u32)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn count_cbr_pages(path: String) -> Result<u32, String> {
     Ok(list_cbr_pages(path)?.len() as u32)
 }
@@ -714,13 +726,22 @@ pub fn run() {
             app.manage(PendingFiles(Mutex::new(pending)));
             app.manage(WindowCounter(AtomicU32::new(1)));
 
-            // Drop CBR extractions left behind by a previous run (a crash, or a
-            // window closed without unloading). Single-instance guarantees this
+            // Drop CBR extractions left behind by a previous run (a crash, or the
+            // app exiting before they were deleted). Single-instance guarantees this
             // is the only process, so nothing here is in use yet.
             if let Ok(root) = cbr_cache_root(app.handle()) {
                 let _ = std::fs::remove_dir_all(root);
             }
             Ok(())
+        })
+        // A window closed while reading never unloads its CBR: drop its extractions.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                if let Ok(root) = cbr_cache_root(window.app_handle()) {
+                    let dir = root.join(window.label());
+                    std::thread::spawn(move || { let _ = std::fs::remove_dir_all(dir); });
+                }
+            }
         })
         // Serves CBZ/ZIP pages straight out of the archive, one entry per
         // request. Registered on the builder so every window can use it.

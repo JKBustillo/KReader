@@ -534,6 +534,8 @@ function LibraryView({
   selectedIdsRef.current = selectedIds;
   const entriesRef = useRef<LibraryEntry[]>(entries);
   entriesRef.current = entries;
+  const contextMenuRef = useRef(contextMenu);
+  contextMenuRef.current = contextMenu;
   const notFoundIdsRef = useRef<Set<string>>(notFoundIds);
   notFoundIdsRef.current = notFoundIds;
   const lastCtrlSelectedIdRef = useRef<string | null>(null);
@@ -578,9 +580,25 @@ function LibraryView({
   // library's scan finish and render its entries in the new library (and the
   // new library's scan was skipped because one was already running).
   const scanGenRef = useRef(0);
-  // Library id whose initial scan has already completed in this mount. Gates
-  // the background re-scan effect so it never runs before the first scan.
+  // Library id whose initial scan has finished in this mount. Until then the
+  // rendered entries may not be that library's yet, so they can't be a baseline.
   const scannedLibRef = useRef<string | null>(null);
+
+  // File changes made from here (move, rename, delete...) and the reconciling of a scan take turns,
+  // and `count` tells a scan that its disk snapshot and baseline predate one of those changes.
+  const fileChangesRef = useRef({ count: 0, tail: Promise.resolve() as Promise<unknown> });
+  const takeFileTurn = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const turn = fileChangesRef.current.tail.then(run);
+    fileChangesRef.current.tail = turn.catch(() => {});
+    return turn;
+  }, []);
+  const changeFiles = useCallback(<T,>(change: () => Promise<T>): Promise<T> => takeFileTurn(async () => {
+    try {
+      return await change();
+    } finally {
+      fileChangesRef.current.count++;
+    }
+  }), [takeFileTurn]);
 
   // Phase B: scan the filesystem and reconcile it against a baseline set of
   // entries — relocations, new files, missing/ambiguous detection, sticky
@@ -588,19 +606,21 @@ function LibraryView({
   // the initial scan, or the live entries on a background re-scan when the user
   // returns to the library. Bails (leaving the rendered list untouched) if the
   // user opens a file mid-scan; the caller's finally clears the scan flags.
-  const reconcileScan = useCallback(async (
+  // Returns false, having done nothing, when a file change (see changeFiles)
+  // finished after `changeCount` was read: the scan has to be repeated.
+  const reconcileScanned = useCallback(async (
     lib: Library,
+    scanned: ScannedFile[],
     baseline: LibraryEntry[],
     allPageProgress: Map<string, number>,
+    changeCount: number,
     isCurrent: () => boolean,
-  ) => {
-    setScanning(true);
-    const scanned = await invoke<ScannedFile[]>("scan_library", { root: lib.rootPath });
-
+  ): Promise<boolean> => {
     // If the user opened a file while scan_library was running in Rust, drop
     // the results to avoid competing store writes with file loading. The scan
     // runs cleanly on the next library visit. Same if another scan superseded it.
-    if (scanAbortRef.current || !isCurrent()) return;
+    if (scanAbortRef.current || !isCurrent()) return true;
+    if (fileChangesRef.current.count !== changeCount) return false;
 
     const scannedByPath = new Map(scanned.map((f) => [f.path, f]));
     const storedById = new Map(baseline.map((e) => [e.id, e]));
@@ -702,7 +722,7 @@ function LibraryView({
     }
 
     // The disk writes above stay valid for `lib`; only the UI belongs to the latest scan.
-    if (!isCurrent()) return;
+    if (!isCurrent()) return true;
     setAmbiguousCandidates(newAmbiguous);
     setEntries(allEntries);
     setNotFoundIds(missing);
@@ -721,7 +741,26 @@ function LibraryView({
       }
       setPageMap(pMap);
     }
+    return true;
   }, []);
+
+  const reconcileScan = useCallback(async (
+    lib: Library,
+    baseline: LibraryEntry[],
+    allPageProgress: Map<string, number>,
+    changeCount: number,
+    isCurrent: () => boolean,
+  ) => {
+    setScanning(true);
+    for (;;) {
+      const scanned = await invoke<ScannedFile[]>("scan_library", { root: lib.rootPath });
+      const done = await takeFileTurn(() =>
+        reconcileScanned(lib, scanned, baseline, allPageProgress, changeCount, isCurrent));
+      if (done) return;
+      changeCount = fileChangesRef.current.count;
+      [baseline, allPageProgress] = await Promise.all([getEntries(lib.id), getAllPageProgress()]);
+    }
+  }, [takeFileTurn, reconcileScanned]);
 
   // Initial scan on mount / library switch: Phase A renders stored entries +
   // reading progress immediately (interactive in <100ms), then Phase B
@@ -738,6 +777,7 @@ function LibraryView({
       // Reset abort flag at the start of each scan cycle so a previous
       // handleOpen call doesn't cancel this fresh scan.
       scanAbortRef.current = false;
+      const changeCount = fileChangesRef.current.count;
       try {
         const [stored, allPageProgress] = await Promise.all([
           getEntries(lib.id),
@@ -757,7 +797,7 @@ function LibraryView({
 
         // Skip the filesystem scan if the user already opened a file during Phase A.
         if (scanAbortRef.current) return;
-        await reconcileScan(lib, stored, allPageProgress, isCurrent);
+        await reconcileScan(lib, stored, allPageProgress, changeCount, isCurrent);
         if (isCurrent()) scannedLibRef.current = lib.id;
       } finally {
         if (isCurrent()) {
@@ -768,13 +808,13 @@ function LibraryView({
     })();
   }, [activeLib, reconcileScan]);
 
-  // Returning to the library (active flips false→true) after the initial scan
-  // completed: re-reconcile against disk in the background so files added or
-  // moved while away show up, without clearing the already-rendered list.
+  // Returning to the library (active flips false→true): re-reconcile against
+  // disk in the background so files added or moved while away show up, without
+  // clearing the already-rendered list. A scan in flight is left alone, unless
+  // opening a file aborted it: its results will be dropped, so it is superseded.
   useEffect(() => {
     if (!active || !activeLib) return;
-    if (scannedLibRef.current !== activeLib.id) return;
-    if (scanRef.current) return;
+    if (scanRef.current && !scanAbortRef.current) return;
     const gen = ++scanGenRef.current;
     const isCurrent = () => scanGenRef.current === gen;
     scanRef.current = true;
@@ -782,13 +822,15 @@ function LibraryView({
 
     (async () => {
       scanAbortRef.current = false;
+      const changeCount = fileChangesRef.current.count;
       try {
         const [allPageProgress, stored] = await Promise.all([getAllPageProgress(), getEntries(lib.id)]);
         if (scanAbortRef.current || !isCurrent()) return;
         // Files read by Ctrl+Arrow or in another window only updated the store; pick up their
         // open time and page count (reading state comes back through the entry meta overlay).
         const storedById = new Map(stored.map((e) => [e.id, e]));
-        const baseline = entriesRef.current.map((e) => {
+        const live = scannedLibRef.current === lib.id ? entriesRef.current : stored;
+        const baseline = live.map((e) => {
           const s = storedById.get(e.id);
           if (!s) return e;
           return {
@@ -797,7 +839,7 @@ function LibraryView({
             totalPages: s.totalPages ?? e.totalPages,
           };
         });
-        await reconcileScan(lib, baseline, allPageProgress, isCurrent);
+        await reconcileScan(lib, baseline, allPageProgress, changeCount, isCurrent);
       } finally {
         if (isCurrent()) {
           setScanning(false);
@@ -952,7 +994,7 @@ function LibraryView({
     setEntries((prev) => prev.map((e) => e.id === entry.id ? { ...e, rating } : e));
   }, []);
 
-  const handleMoveToFolder = useCallback(async (targetEntries: LibraryEntry[], targetFolder: string): Promise<MoveResult> => {
+  const handleMoveToFolder = useCallback((targetEntries: LibraryEntry[], targetFolder: string): Promise<MoveResult> => changeFiles(async () => {
     if (!activeLib) return { conflicts: [], failed: targetEntries };
     // Same separators as scan_library's paths, so the next scan recognizes the moved files.
     const sep = activeLib.rootPath.includes("\\") ? "\\" : "/";
@@ -992,13 +1034,13 @@ function LibraryView({
     const unmoved = [...conflicts, ...failed];
     setMoveFolderTarget(unmoved.length > 0 ? unmoved : null);
     return { conflicts, failed };
-  }, [activeLib]);
+  }), [activeLib, changeFiles]);
 
   // Renames the file on disk and migrates every id-/path-keyed record, since the
   // entry id is derived from the filename ({filename}::{sizeBytes}). Returns
   // false (without renaming) when a file already exists at the destination, so
   // the modal can stay open for the user to choose another name.
-  const handleRename = useCallback(async (entry: LibraryEntry, newFilename: string): Promise<boolean> => {
+  const handleRename = useCallback((entry: LibraryEntry, newFilename: string): Promise<boolean> => changeFiles(async () => {
     if (newFilename === entry.filename) { setRenameTarget(null); return true; }
 
     // Preserve the original directory and path separator, swapping only the
@@ -1053,9 +1095,9 @@ function LibraryView({
     });
     setRenameTarget(null);
     return true;
-  }, []);
+  }), [changeFiles]);
 
-  const handleDeleteEntries = useCallback(async (targetEntries: LibraryEntry[]) => {
+  const handleDeleteEntries = useCallback((targetEntries: LibraryEntry[]) => changeFiles(async () => {
     for (const entry of targetEntries) {
       await invoke("trash_file", { path: entry.currentPath });
       await removeEntry(entry.id, entry.libraryId);
@@ -1071,9 +1113,9 @@ function LibraryView({
       return prev;
     });
     setDeleteConfirmEntries(null);
-  }, []);
+  }), [changeFiles]);
 
-  const handlePurgeGhosts = useCallback(async (ghostEntries: LibraryEntry[]) => {
+  const handlePurgeGhosts = useCallback((ghostEntries: LibraryEntry[]) => changeFiles(async () => {
     for (const entry of ghostEntries) {
       await removeEntry(entry.id, entry.libraryId);
     }
@@ -1093,7 +1135,7 @@ function LibraryView({
       return prev;
     });
     setPurgeGhostsConfirm(false);
-  }, []);
+  }), [changeFiles]);
 
   // Persist a batch of per-entry customTags updates (store write-through +
   // optimistic local state). Shared by the per-entry TagEditor and the
@@ -1173,7 +1215,7 @@ function LibraryView({
     setRecentTags(await getRecentTags());
   }, [persistCustomTagUpdates]);
 
-  const handleResolveLocation = useCallback(async (entry: LibraryEntry, chosenPath: string) => {
+  const handleResolveLocation = useCallback((entry: LibraryEntry, chosenPath: string) => changeFiles(async () => {
     await relocateEntries(entry.libraryId, [{ id: entry.id, from: entry.currentPath, to: chosenPath }]);
     setAmbiguousCandidates((prev) => {
       const next = new Map(prev);
@@ -1189,7 +1231,7 @@ function LibraryView({
       prev.map((e) => e.id === entry.id ? { ...e, currentPath: chosenPath } : e)
     );
     setResolveTarget(null);
-  }, []);
+  }), [changeFiles]);
 
   // Ambiguous entries still point at their old, missing path, so they can't be opened either.
   const presentEntries = useMemo(
@@ -1400,7 +1442,7 @@ function LibraryView({
     return () => { cancelled = true; };
   }, [bgScanQueue]);
 
-  const handleRefreshMetadata = useCallback(async () => {
+  const handleRefreshMetadata = useCallback(() => changeFiles(async () => {
     if (!activeLibId) return;
     setBgScanQueue([]);
     await clearAllTotalPages(activeLibId);
@@ -1409,12 +1451,15 @@ function LibraryView({
     const cleared = entriesRef.current.map((e) => ({ ...e, totalPages: undefined as number | undefined }));
     setEntries(cleared);
     setBgScanQueue(cleared.filter((e) => !notFoundIdsRef.current.has(e.id)));
-  }, [activeLibId]);
+  }), [activeLibId, changeFiles]);
 
+  // Runs once per request: handleRefreshMetadata changes on every library switch.
+  const handledRefreshRef = useRef(0);
   useEffect(() => {
-    if (refreshTrigger === 0) return;
+    if (!activeLibId || refreshTrigger === handledRefreshRef.current) return;
+    handledRefreshRef.current = refreshTrigger;
     handleRefreshMetadata();
-  }, [refreshTrigger, handleRefreshMetadata]);
+  }, [activeLibId, refreshTrigger, handleRefreshMetadata]);
 
   const handleSortClick = (field: SortField) => {
     if (sortField === field) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -1966,6 +2011,8 @@ function LibraryView({
                 onMarkAsRead={handleMarkAsRead}
                 onMoveToFolder={async (entries) => {
                   const folders = await invoke<string[]>("list_subdirs", { root: activeLib!.rootPath });
+                  // Menu dismissed meanwhile, maybe to switch libraries: these folders may not be the active one's.
+                  if (contextMenuRef.current !== contextMenu) return;
                   setAvailableFolders(folders);
                   setMoveFolderTarget(entries);
                   setContextMenu(null);

@@ -38,6 +38,8 @@ type PendingFile = { path: string; library_id: string | null };
 // windows of the single-instance process don't each trigger one.
 const MAIN_WINDOW_LABEL = "main";
 
+const removeTempDir = (dir: string) => { remove(dir, { recursive: true }).catch(console.error); };
+
 function App() {
   const [loading, setLoading] = useState(false);
   const [pages, setPages] = useState<string[]>([]);
@@ -88,10 +90,11 @@ function App() {
   // file is closed; anything left behind by a crash is swept at startup by Rust.
   const tempDirRef = useRef<string | null>(null);
   const clearTempDir = useCallback(() => {
-    const dir = tempDirRef.current;
+    if (tempDirRef.current) removeTempDir(tempDirRef.current);
     tempDirRef.current = null;
-    if (dir) remove(dir, { recursive: true }).catch(console.error);
   }, []);
+  // Bumped by every open and close, so a load that finishes after a newer one started is dropped.
+  const openGenerationRef = useRef(0);
 
   const startupCheckedRef = useRef(false);
 
@@ -136,12 +139,14 @@ function App() {
   // Clears reader state without changing the current view. Used internally
   // before loading a sibling file (Ctrl+Arrow) so the old content is swept
   // away while the spinner shows, without navigating away from the reader.
+  // Returns the generation of the open it starts (see openGenerationRef).
   const resetState = useCallback(() => {
     revokeBlobUrls();
     clearTempDir();
     setPages([]);
     setPdfSrc(null);
     setEpubData(null);
+    return ++openGenerationRef.current;
   }, [revokeBlobUrls, clearTempDir]);
 
   const handleLastPage = useCallback(() => {
@@ -222,7 +227,8 @@ function App() {
     setLoading(true);
     setStartPage(0);
     setPageNames(undefined);
-    resetState();
+    const generation = resetState();
+    const isStale = () => openGenerationRef.current !== generation;
     setReturnTo(from);
 
     try {
@@ -237,20 +243,27 @@ function App() {
         setPdfSrc(convertFileSrc(path));
         const updated = await addRecentFile(path);
         setRecentFiles(updated);
+        if (isStale()) return;
         setView("reader");
         return;
       }
 
       if (kind === "epub") { // reflowable text: bytes go to <EPUBReader>, like the pdf branch
         const data = await readFile(path);
+        if (isStale()) return;
         setEpubData(data);
         const updated = await addRecentFile(path);
         setRecentFiles(updated);
+        if (isStale()) return;
         setView("reader");
         return;
       }
 
       const result = await loadPages(path);
+      if (isStale()) {
+        if (result.tempDir) removeTempDir(result.tempDir);
+        return;
+      }
       onPagesLoaded?.(result.pages.length);
       blobUrlsRef.current = result.pages.filter((u) => u.startsWith("blob:"));
       tempDirRef.current = result.tempDir ?? null;
@@ -259,21 +272,24 @@ function App() {
       if (result.startPage !== undefined) setStartPage(result.startPage);
       const updated = await addRecentFile(path);
       setRecentFiles(updated);
+      if (isStale()) return;
       setView("reader");
     } catch (err) {
       console.error("[handleOpen] error:", err);
+      if (isStale()) return;
       const newRecentFiles = recentFiles.filter((p) => p !== path);
       saveRecentFiles(newRecentFiles);
       setRecentFiles(newRecentFiles);
       setView(from);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [recentFiles, resetState]);
 
   // Clears reader state and navigates back to where the file was opened from.
   const handleClose = useCallback(() => {
     resetState();
+    setLoading(false);
     setWindowTitle();
     setView(returnTo);
   }, [resetState, returnTo]);
@@ -381,10 +397,11 @@ function App() {
       // awaits, and without loading=true that gap renders the empty reader
       // chrome (flicker) between clearing the old comic and loading the next.
       setLoading(true);
-      resetState();
+      const generation = resetState();
       const libraryId = returnTo === "library" ? activeLibraryIdRef.current : null;
       if (libraryId) {
         const entry = await getEntryByPath(libraryId, e.detail);
+        if (openGenerationRef.current !== generation) return;
         if (entry) {
           const { onComplete, onPagesLoaded } = startLibraryReadingSession(entry);
           await handleOpen(e.detail, returnTo, onComplete, onPagesLoaded, libraryId);
