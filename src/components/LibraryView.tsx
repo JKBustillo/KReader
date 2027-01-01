@@ -62,6 +62,14 @@ type ContextMenuState = {
   entries: LibraryEntry[];
 };
 
+type EntryPatches = Map<string, Partial<LibraryEntry>>;
+
+const patchEntries = (entries: LibraryEntry[], patches: EntryPatches) =>
+  entries.map((e) => {
+    const patch = patches.get(e.id);
+    return patch ? { ...e, ...patch } : e;
+  });
+
 // Session-only tag filter — survives LibraryView unmount (reader open/close)
 // but resets when the app is restarted.
 let sessionSelectedTags: Set<string> = new Set();
@@ -606,6 +614,26 @@ function LibraryView({
     }
   }), [takeFileTurn]);
 
+  // Shows a metadata change at once and saves it in the background: every save rewrites the whole
+  // library, which takes a while in a big one. Saving takes its turn too, so a scan being reconciled
+  // either reads it from disk or finds it in `unsavedPatchesRef`, and never puts the old value back.
+  const unsavedPatchesRef = useRef(new Set<EntryPatches>());
+  const withUnsaved = useCallback(
+    (list: LibraryEntry[]) => [...unsavedPatchesRef.current].reduce(patchEntries, list),
+    [],
+  );
+  const applyAndSave = useCallback(async (patches: EntryPatches, save: () => Promise<void>) => {
+    setEntries((prev) => patchEntries(prev, patches));
+    unsavedPatchesRef.current.add(patches);
+    try {
+      await takeFileTurn(save);
+    } catch (err) {
+      console.error("[library] could not save the change", err);
+    } finally {
+      unsavedPatchesRef.current.delete(patches);
+    }
+  }, [takeFileTurn]);
+
   // Phase B: scan the filesystem and reconcile it against a baseline set of
   // entries — relocations, new files, missing/ambiguous detection, sticky
   // metadata overlay and page-count queueing. `baseline` is the stored set on
@@ -732,7 +760,7 @@ function LibraryView({
     // The disk writes above stay valid for `lib`; only the UI belongs to the latest scan.
     if (!isCurrent()) return true;
     setAmbiguousCandidates(newAmbiguous);
-    setEntries(allEntries);
+    setEntries(withUnsaved(allEntries));
     setNotFoundIds(missing);
 
     const toCount = allEntries.filter((e) => e.totalPages === undefined && !missing.has(e.id));
@@ -750,7 +778,7 @@ function LibraryView({
       setPageMap(pMap);
     }
     return true;
-  }, []);
+  }, [withUnsaved]);
 
   const reconcileScan = useCallback(async (
     lib: Library,
@@ -792,7 +820,7 @@ function LibraryView({
           getAllPageProgress(),
         ]);
         if (!isCurrent()) return;
-        setEntries(stored);
+        setEntries(withUnsaved(stored));
         const initialToRead = stored.filter((e) => (e.totalPages ?? 0) > 0 && e.readingState !== "unread");
         if (initialToRead.length > 0) {
           const pMap = new Map<string, number>();
@@ -814,7 +842,7 @@ function LibraryView({
         }
       }
     })();
-  }, [activeLib, reconcileScan]);
+  }, [activeLib, reconcileScan, withUnsaved]);
 
   // Returning to the library (active flips false→true): re-reconcile against
   // disk in the background so files added or moved while away show up, without
@@ -895,24 +923,24 @@ function LibraryView({
     setEntries([]);
   };
 
-  const handleToggleFavorite = useCallback(async (entry: LibraryEntry) => {
-    const next = !entry.isFavorite;
-    await setFavorite(entry.id, entry.libraryId, next);
-    setEntries((prev) => prev.map((e) => e.id === entry.id ? { ...e, isFavorite: next } : e));
-  }, []);
+  const handleToggleFavorite = useCallback((entry: LibraryEntry) => {
+    const isFavorite = !entry.isFavorite;
+    applyAndSave(new Map([[entry.id, { isFavorite }]]), () => setFavorite(entry.id, entry.libraryId, isFavorite));
+  }, [applyAndSave]);
 
   const handleOpen = useCallback((entry: LibraryEntry) => {
     scanAbortRef.current = true;
     const now = Math.floor(Date.now() / 1000);
-    const onComplete = entry.readingState !== "completed"
-      ? () => {
-          setReadingState(entry.id, entry.libraryId, "completed").catch(console.error);
-          syncCompletedEntries([entry]).catch(console.error);
-          setEntries((prev) =>
-            prev.map((e) => e.id === entry.id ? { ...e, readingState: "completed" as const } : e)
+    const isCompleted = entry.readingState === "completed";
+    const onComplete = isCompleted
+      ? undefined
+      : () => {
+          applyAndSave(
+            new Map([[entry.id, { readingState: "completed" }]]),
+            () => setReadingState(entry.id, entry.libraryId, "completed"),
           );
-        }
-      : undefined;
+          syncCompletedEntries([entry]).catch(console.error);
+        };
     const onPagesLoaded = (total: number) => {
       setTotalPages(entry.id, entry.libraryId, total).catch(console.error);
       setEntries((prev) =>
@@ -922,16 +950,11 @@ function LibraryView({
     // Open the file immediately — store writes are fire-and-forget so they don't
     // block the reader from opening while a background scan may be active.
     onOpenRef.current(entry.currentPath, onComplete, onPagesLoaded, entry.libraryId);
-    markOpened(entry, now).catch(console.error);
-    setEntries((prev) =>
-      prev.map((e) => e.id === entry.id ? { ...e, lastOpenedAt: now } : e)
+    applyAndSave(
+      new Map([[entry.id, { lastOpenedAt: now, ...(isCompleted ? {} : { readingState: "in_progress" }) }]]),
+      () => markOpened(entry, now),
     );
-    if (entry.readingState !== "completed") {
-      setEntries((prev) =>
-        prev.map((e) => e.id === entry.id ? { ...e, readingState: "in_progress" as const } : e)
-      );
-    }
-  }, []);
+  }, [applyAndSave]);
 
   const handleItemClick = useCallback((entry: LibraryEntry, e: MouseEvent) => {
     if (e.ctrlKey && e.shiftKey) {
@@ -972,15 +995,15 @@ function LibraryView({
     }
   }, []);
 
-  // Optimistic: the menu closes and the UI updates at once, and the store write
-  // (one batch, not one save per file) runs in the background.
   const applyReadingState = useCallback((targetEntries: LibraryEntry[], state: ReadingState) => {
     setContextMenu(null);
-    const ids = new Set(targetEntries.map((e) => e.id));
-    setEntries((prev) => prev.map((e) => ids.has(e.id) ? { ...e, readingState: state } : e));
     if (targetEntries.length === 0) return;
-    batchSetReadingState(targetEntries[0].libraryId, [...ids], state).catch(console.error);
-  }, []);
+    const ids = targetEntries.map((e) => e.id);
+    applyAndSave(
+      new Map(ids.map((id) => [id, { readingState: state }])),
+      () => batchSetReadingState(targetEntries[0].libraryId, ids, state),
+    );
+  }, [applyAndSave]);
 
   const handleResetProgress = useCallback((targetEntries: LibraryEntry[]) => {
     applyReadingState(targetEntries, "unread");
@@ -997,10 +1020,9 @@ function LibraryView({
     setContextMenu(null);
   }, []);
 
-  const handleRate = useCallback(async (entry: LibraryEntry, rating: number | undefined) => {
-    await setRating(entry.id, entry.libraryId, rating);
-    setEntries((prev) => prev.map((e) => e.id === entry.id ? { ...e, rating } : e));
-  }, []);
+  const handleRate = useCallback((entry: LibraryEntry, rating: number | undefined) => {
+    applyAndSave(new Map([[entry.id, { rating }]]), () => setRating(entry.id, entry.libraryId, rating));
+  }, [applyAndSave]);
 
   const handleMoveToFolder = useCallback((targetEntries: LibraryEntry[], targetFolder: string): Promise<MoveResult> => changeFiles(async () => {
     if (!activeLib) return { conflicts: [], failed: targetEntries };
@@ -1145,19 +1167,17 @@ function LibraryView({
     setPurgeGhostsConfirm(false);
   }), [changeFiles]);
 
-  // Persist a batch of per-entry customTags updates (store write-through +
-  // optimistic local state). Shared by the per-entry TagEditor and the
+  // Persist a batch of per-entry customTags updates. Shared by the per-entry TagEditor and the
   // library-wide TagManager (rename/recolor/delete).
   const persistCustomTagUpdates = useCallback(async (updates: { id: string; tags: Tag[] }[]) => {
     if (updates.length === 0) return;
     const firstEntry = entriesRef.current.find((e) => e.id === updates[0].id);
     if (!firstEntry) return;
-    await batchSetCustomTags(firstEntry.libraryId, updates);
-    const updateMap = new Map(updates.map(({ id, tags }) => [id, tags]));
-    setEntries((prev) =>
-      prev.map((e) => updateMap.has(e.id) ? { ...e, customTags: updateMap.get(e.id)! } : e)
+    await applyAndSave(
+      new Map(updates.map(({ id, tags }) => [id, { customTags: tags }])),
+      () => batchSetCustomTags(firstEntry.libraryId, updates),
     );
-  }, []);
+  }, [applyAndSave]);
 
   const handleTagSave = useCallback(async (updates: { id: string; tags: Tag[] }[]) => {
     await persistCustomTagUpdates(updates);
@@ -1182,7 +1202,8 @@ function LibraryView({
         }
         return { id: e.id, tags };
       });
-    await persistCustomTagUpdates(updates);
+    // The filter follows in the same render, or the list would empty (and drop the selection) until the save ends.
+    const saved = persistCustomTagUpdates(updates);
     setSelectedTags((prev) => {
       if (!prev.has(from)) return prev;
       const next = new Set(prev);
@@ -1190,6 +1211,7 @@ function LibraryView({
       next.add(to);
       return next;
     });
+    await saved;
     // Drop the stale old value from recents and surface the new one in its place.
     await removeRecentTags([from]);
     await handleRecordRecentTags([to]);
@@ -1211,13 +1233,14 @@ function LibraryView({
     const updates = entriesRef.current
       .filter((e) => e.customTags.some((t) => t.value === value))
       .map((e) => ({ id: e.id, tags: e.customTags.filter((t) => t.value !== value) }));
-    await persistCustomTagUpdates(updates);
+    const saved = persistCustomTagUpdates(updates);
     setSelectedTags((prev) => {
       if (!prev.has(value)) return prev;
       const next = new Set(prev);
       next.delete(value);
       return next;
     });
+    await saved;
     // A deleted tag shouldn't keep surfacing in the recents quick-pick.
     await removeRecentTags([value]);
     setRecentTags(await getRecentTags());
@@ -1388,30 +1411,33 @@ function LibraryView({
     const removedId = activeLib.id;
     const remaining = libraries.filter((l) => l.id !== removedId);
 
-    // When "forget" is selected, drop the sticky metadata for files that were
-    // only in this library (keep it for files still present in another library).
-    if (!keepDataOnRemove) {
-      const removedEntries = await getEntries(removedId);
-      const idsInOtherLibs = new Set<string>();
-      for (const lib of remaining) {
-        for (const e of await getEntries(lib.id)) idsInOtherLibs.add(e.id);
-      }
-      const toForget = removedEntries
-        .map((e) => e.id)
-        .filter((id) => !idsInOtherLibs.has(id));
-      await deleteEntryMeta(toForget);
-    }
-
     // A scan still running for it is superseded, so it no longer clears its own flags.
     scanGenRef.current++;
     scanRef.current = false;
     setScanning(false);
-    await removeLibrary(removedId);
     setLibraries(remaining);
     setActiveLibId(remaining.length > 0 ? remaining[0].id : null);
     setEntries([]);
     setNotFoundIds(new Set());
-  }, [activeLib, libraries, keepDataOnRemove]);
+
+    await takeFileTurn(async () => {
+      // When "forget" is selected, drop the sticky metadata for files that were
+      // only in this library (keep it for files still present in another library).
+      if (!keepDataOnRemove) {
+        const removedEntries = await getEntries(removedId);
+        const idsInOtherLibs = new Set<string>();
+        for (const lib of await getLibraries()) {
+          if (lib.id === removedId) continue;
+          for (const e of await getEntries(lib.id)) idsInOtherLibs.add(e.id);
+        }
+        const toForget = removedEntries
+          .map((e) => e.id)
+          .filter((id) => !idsInOtherLibs.has(id));
+        await deleteEntryMeta(toForget);
+      }
+      await removeLibrary(removedId);
+    });
+  }, [activeLib, libraries, keepDataOnRemove, takeFileTurn]);
 
   // Background page-count scan: counts entries without totalPages one at a time and saves the
   // results in batches, since every save rewrites the whole library.
