@@ -1,4 +1,5 @@
 import { Store } from "@tauri-apps/plugin-store";
+import { publishLibraryChange } from "./librarySync";
 import { withStoreLock } from "./storeLock";
 
 const STORE_FILE = ".reading-progress.dat";
@@ -47,6 +48,7 @@ export async function savePage(filePath: string, page: number): Promise<void> {
   const store = await getStore();
   await store.set(pageKey(filePath), page);
   await store.save();
+  publishLibraryChange({ kind: "page", path: filePath, page });
 }
 
 export async function saveCascade(filePath: string, cascade: boolean): Promise<void> {

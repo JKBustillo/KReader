@@ -98,6 +98,14 @@ export async function batchUpdateMetaTags(updates: TagUpdate[]): Promise<void> {
   });
 }
 
+/** Sets "in_progress" unless the file is already completed, also by another window (`fallback`: its state if not recorded). */
+export const markMetaInProgress = (id: string, fallback: ReadingState): Promise<void> =>
+  mutateMeta((all) => {
+    if ((all[id]?.readingState ?? fallback) === "completed") return null;
+    all[id] = { ...all[id], readingState: "in_progress" };
+    return all;
+  });
+
 /** Like batchSetEntryMeta, but fields already recorded win over the given ones. */
 export async function backfillEntryMeta(updates: { id: string; meta: EntryMeta }[]): Promise<void> {
   if (updates.length === 0) return;

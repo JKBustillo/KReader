@@ -25,6 +25,7 @@ import {
   batchSetReadingState,
   type EntryMove,
 } from "../utils/libraryStore";
+import { applyEntriesChange, onLibraryChange, type EntriesLibraryChange, type LibraryChange } from "../utils/librarySync";
 import { mergeTags, type TagUpdate } from "../utils/mergeTags";
 import { getEntryMetaMap, backfillEntryMeta, deleteEntryMeta, renameEntryMeta, type EntryMeta } from "../utils/entryMetaStore";
 import { countPages } from "../utils/countPages";
@@ -71,6 +72,13 @@ const patchEntries = (entries: LibraryEntry[], patches: EntryPatches) =>
     const patch = patches.get(e.id);
     return patch ? { ...e, ...(typeof patch === "function" ? patch(e) : patch) } : e;
   });
+
+function withoutIds<T extends Set<string> | Map<string, unknown>>(collection: T, ids: string[]): T {
+  if (!ids.some((id) => collection.has(id))) return collection;
+  const next = (collection instanceof Set ? new Set(collection) : new Map(collection)) as T;
+  for (const id of ids) next.delete(id);
+  return next;
+}
 
 // Session-only tag filter — survives LibraryView unmount (reader open/close)
 // but resets when the app is restarted.
@@ -620,6 +628,9 @@ function LibraryView({
   // library, which takes a while in a big one. Saving takes its turn too, so a scan being reconciled
   // either reads it from disk or finds it in `unsavedPatchesRef`, and never puts the old value back.
   const unsavedPatchesRef = useRef(new Set<EntryPatches>());
+  // Patches saved meanwhile, here or by other windows. The unsaved ones cover them, which is wrong for
+  // those written later, so they are applied again (by write time) once everything here is saved.
+  const changesDuringSaveRef = useRef<EntriesLibraryChange[]>([]);
   const withUnsaved = useCallback(
     (list: LibraryEntry[]) => [...unsavedPatchesRef.current].reduce(patchEntries, list),
     [],
@@ -633,8 +644,103 @@ function LibraryView({
       console.error("[library] could not save the change", err);
     } finally {
       unsavedPatchesRef.current.delete(patches);
+      if (unsavedPatchesRef.current.size === 0) {
+        const changes = changesDuringSaveRef.current;
+        changesDuringSaveRef.current = [];
+        setEntries((prev) => changes.reduce((list, c) => applyEntriesChange(list, c, null), prev));
+      }
     }
   }, [takeFileTurn]);
+
+  const activeLibIdRef = useRef(activeLibId);
+  activeLibIdRef.current = activeLibId;
+
+  // Open menus and dialogs hold copies of entries, paths included. They close when another window moves
+  // or removes those files (`ids`) or the whole library (no `ids`), so they can't act on the wrong ones.
+  const closeDialogs = useCallback((ids?: Set<string>) => {
+    const isAffected = (targets: LibraryEntry[]) => !ids || targets.some((e) => ids.has(e.id));
+    const keepList = (prev: LibraryEntry[] | null) => (prev && isAffected(prev) ? null : prev);
+    setContextMenu((prev) => (prev && isAffected(prev.entries) ? null : prev));
+    setTagEditorEntries(keepList);
+    setMoveFolderTarget(keepList);
+    setDeleteConfirmEntries(keepList);
+    setRenameTarget((prev) => (prev && isAffected([prev]) ? null : prev));
+    setResolveTarget((prev) => (prev && isAffected([prev.entry]) ? null : prev));
+    if (ids) return;
+    setTagManagerOpen(false);
+    setAniListLinkFolder(null);
+    setRemoveLibraryConfirm(false);
+    setPurgeGhostsConfirm(false);
+  }, []);
+
+  // Changes saved by other windows. A scan in progress read its data before them, so they are kept
+  // to be applied again over its result.
+  const changesDuringScanRef = useRef<LibraryChange[]>([]);
+  const applyChange = useCallback((change: LibraryChange) => {
+    if (change.kind === "page") {
+      const entry = entriesRef.current.find((e) => e.currentPath === change.path);
+      if (entry) setPageMap((prev) => new Map(prev).set(entry.id, change.page));
+      return;
+    }
+    if (change.kind !== "entries") return;
+    setEntries((prev) => withUnsaved(applyEntriesChange(prev, change, activeLibIdRef.current)));
+    if (change.libraryId !== activeLibIdRef.current) return;
+
+    const { patches = [], added = [], removed = [] } = change;
+    const moves = patches.filter(({ patch }) => patch.currentPath !== undefined);
+    const movedIds = moves.flatMap(({ id, patch }) => (patch.id ? [id, patch.id] : [id]));
+    const relocatedIds = [...movedIds, ...added.map((e) => e.id), ...removed];
+    if (relocatedIds.length === 0) return;
+    closeDialogs(new Set(relocatedIds));
+    setNotFoundIds((prev) => withoutIds(prev, relocatedIds));
+    setAmbiguousCandidates((prev) => withoutIds(prev, relocatedIds));
+    for (const { id, patch } of patches) {
+      if (!patch.id) continue;
+      const newId = patch.id;
+      setPageMap((prev) => (prev.has(id) ? withoutIds(new Map(prev).set(newId, prev.get(id)!), [id]) : prev));
+    }
+  }, [withUnsaved, closeDialogs]);
+  const reapplyChanges = useCallback(
+    () => changesDuringScanRef.current.forEach(applyChange),
+    [applyChange],
+  );
+
+  // Libraries removed here whose removal still waits its turn to reach the disk.
+  const removingLibIdsRef = useRef(new Set<string>());
+  const reloadLibraries = useCallback(async (isImport: boolean) => {
+    const stored = (await getLibraries()).filter((l) => !removingLibIdsRef.current.has(l.id));
+    if (!stored.some((l) => l.id === activeLibIdRef.current)) {
+      // A scan still running for the library that is gone is superseded.
+      scanGenRef.current++;
+      scanRef.current = false;
+      setScanning(false);
+      setActiveLibId(stored[0]?.id ?? null);
+      setEntries([]);
+      setNotFoundIds(new Set());
+      setBgScanQueue([]);
+      closeDialogs();
+    }
+    if (isImport) scannedLibRef.current = null;
+    // A new object for the active library restarts its scan: only an import needs that.
+    setLibraries((prev) => (isImport ? stored : stored.map((l) => prev.find((p) => p.id === l.id) ?? l)));
+  }, [closeDialogs]);
+
+  useEffect(() => onLibraryChange((change, isLocal) => {
+    if (change.kind === "libraries" || change.kind === "imported") {
+      reloadLibraries(change.kind === "imported").catch(console.error);
+      return;
+    }
+    if (change.kind === "entries" && unsavedPatchesRef.current.size > 0) {
+      changesDuringSaveRef.current.push({ ...change, added: [], removed: [] });
+    }
+    if (isLocal) return;
+    if (scanRef.current) changesDuringScanRef.current.push(change);
+    if (change.kind === "entries" && change.libraryId === activeLibIdRef.current) {
+      const movesFiles = change.patches?.some(({ patch }) => patch.currentPath !== undefined);
+      if (movesFiles || change.added?.length || change.removed?.length) fileChangesRef.current.count++;
+    }
+    applyChange(change);
+  }), [applyChange, reloadLibraries]);
 
   // Phase B: scan the filesystem and reconcile it against a baseline set of
   // entries — relocations, new files, missing/ambiguous detection, sticky
@@ -768,6 +874,9 @@ function LibraryView({
     const toCount = allEntries.filter((e) => e.totalPages === undefined && !missing.has(e.id));
     setBgScanQueue(toCount);
 
+    for (const change of changesDuringScanRef.current) {
+      if (change.kind === "page") pageProgress.set(change.path, change.page);
+    }
     const toRead = allEntries.filter(
       (e) => (e.totalPages ?? 0) > 0 && e.readingState !== "unread"
     );
@@ -779,8 +888,9 @@ function LibraryView({
       }
       setPageMap(pMap);
     }
+    reapplyChanges();
     return true;
-  }, [withUnsaved]);
+  }, [withUnsaved, reapplyChanges]);
 
   const reconcileScan = useCallback(async (
     lib: Library,
@@ -796,6 +906,7 @@ function LibraryView({
         reconcileScanned(lib, scanned, baseline, allPageProgress, changeCount, isCurrent));
       if (done) return;
       changeCount = fileChangesRef.current.count;
+      changesDuringScanRef.current = [];
       [baseline, allPageProgress] = await Promise.all([getEntries(lib.id), getAllPageProgress()]);
     }
   }, [takeFileTurn, reconcileScanned]);
@@ -809,6 +920,7 @@ function LibraryView({
     const gen = ++scanGenRef.current;
     const isCurrent = () => scanGenRef.current === gen;
     scanRef.current = true;
+    changesDuringScanRef.current = [];
     const lib = activeLib;
 
     (async () => {
@@ -832,6 +944,7 @@ function LibraryView({
           }
           setPageMap(pMap);
         }
+        reapplyChanges();
 
         // Skip the filesystem scan if the user already opened a file during Phase A.
         if (scanAbortRef.current) return;
@@ -844,7 +957,7 @@ function LibraryView({
         }
       }
     })();
-  }, [activeLib, reconcileScan, withUnsaved]);
+  }, [activeLib, reconcileScan, withUnsaved, reapplyChanges]);
 
   // Returning to the library (active flips false→true): re-reconcile against
   // disk in the background so files added or moved while away show up, without
@@ -856,6 +969,7 @@ function LibraryView({
     const gen = ++scanGenRef.current;
     const isCurrent = () => scanGenRef.current === gen;
     scanRef.current = true;
+    changesDuringScanRef.current = [];
     const lib = activeLib;
 
     (async () => {
@@ -864,8 +978,7 @@ function LibraryView({
       try {
         const [allPageProgress, stored] = await Promise.all([getAllPageProgress(), getEntries(lib.id)]);
         if (scanAbortRef.current || !isCurrent()) return;
-        // Files read by Ctrl+Arrow or in another window only updated the store; pick up their
-        // open time and page count (reading state comes back through the entry meta overlay).
+        // Files read by Ctrl+Arrow only updated the store; pick up their open time and page count (reading state comes back through the entry meta overlay).
         const storedById = new Map(stored.map((e) => [e.id, e]));
         const live = scannedLibRef.current === lib.id ? entriesRef.current : stored;
         const baseline = live.map((e) => {
@@ -920,7 +1033,7 @@ function LibraryView({
     if (!folder || typeof folder !== "string") return;
     const name = basename(folder);
     const lib = await addLibrary(name, folder);
-    setLibraries((prev) => [...prev, lib]);
+    setLibraries((prev) => [...prev.filter((l) => l.id !== lib.id), lib]);
     setActiveLibId(lib.id);
     setEntries([]);
   };
@@ -1064,7 +1177,8 @@ function LibraryView({
       prev.map((e) => movedPaths.has(e.id) ? { ...e, currentPath: movedPaths.get(e.id)! } : e)
     );
     const unmoved = [...conflicts, ...failed];
-    setMoveFolderTarget(unmoved.length > 0 ? unmoved : null);
+    // Stays closed if it was closed meanwhile (see closeDialogs).
+    setMoveFolderTarget((prev) => (prev && unmoved.length > 0 ? unmoved : null));
     return { conflicts, failed };
   }), [activeLib, changeFiles]);
 
@@ -1414,6 +1528,7 @@ function LibraryView({
     const removedId = activeLib.id;
     const remaining = libraries.filter((l) => l.id !== removedId);
 
+    removingLibIdsRef.current.add(removedId);
     // A scan still running for it is superseded, so it no longer clears its own flags.
     scanGenRef.current++;
     scanRef.current = false;
@@ -1439,7 +1554,7 @@ function LibraryView({
         await deleteEntryMeta(toForget);
       }
       await removeLibrary(removedId);
-    });
+    }).finally(() => removingLibIdsRef.current.delete(removedId));
   }, [activeLib, libraries, keepDataOnRemove, takeFileTurn]);
 
   // Background page-count scan: counts entries without totalPages one at a time and saves the

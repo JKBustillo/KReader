@@ -183,6 +183,9 @@ src/
                                   resolves an entry by normalized currentPath (used by sibling navigation).
                                   setFavorite/setReadingState/setRating/batchUpdateCustomTags also
                                   write-through to entryMetaStore; export/importLibraryData carry entryMeta.
+    librarySync.ts              Live sync of the library between windows over a BroadcastChannel: publishLibraryChange (called by
+                                  libraryStore / readingProgressStore after each write), onLibraryChange (LibraryView) and
+                                  applyEntriesChange. See Multi-window.
     mergeTags.ts                mergeTags({ before, after }, current) + TagUpdate: applies one tag edit's changes to a list that may
                                   have changed meanwhile. See Tag system.
     storeLock.ts                withStoreLock(storeFile, fn): exclusive lock across all windows (Web Locks). Every
@@ -354,7 +357,7 @@ already in state (its row won't update; copy it), and pass rows only stable call
 
 **Sticky entry metadata (`entryMetaStore.ts`):**
 - `customTags`, `isFavorite`, `rating` and `readingState` are mirrored into `.entry-meta.dat`, keyed by entry id (so they're library-independent). The `LibraryEntry` in `.library.dat` remains the live mirror the UI reads/sorts/filters; the meta store is the durable copy.
-- **Write-through:** the libraryStore setters (`setFavorite`/`setReadingState`/`batchSetReadingState`/`setRating`/`batchUpdateCustomTags`) write both the entry and the meta. All readingState writers go through `setReadingState` (LibraryView open, `readingSession.ts` sibling nav) or `batchSetReadingState` (LibraryView bulk mark-as-read/reset).
+- **Write-through:** the libraryStore setters (`setFavorite`/`setReadingState`/`batchSetReadingState`/`setRating`/`batchUpdateCustomTags`) write the meta first and then copy it to the entry under the lock (`copyMetaToEntries`), so both end up equal whatever the order of two windows' writes. All readingState writers go through `setReadingState` (LibraryView open, `readingSession.ts` sibling nav) or `batchSetReadingState` (LibraryView bulk mark-as-read/reset).
 - **Shown before saved:** `LibraryView` changes favorites, ratings, tags, reading state and open time through `applyAndSave`, which updates the list at once and writes in the background (each save rewrites the whole library). The write takes a file turn and stays in `unsavedPatchesRef` until done, so a scan reconciling meanwhile keeps the new value.
 - **Overlay + migration on scan:** `LibraryView` overlays saved meta onto entries before `applyEntryChanges` (so a re-added folder restores them); entries with no saved meta backfill it from their current values, so pre-feature data is never wiped.
 - **Forget toggle:** `keep-data-on-remove` setting (default true). On `handleRemoveLibrary`, when false, meta is purged for the removed library's entry ids that aren't present in any remaining library (`deleteEntryMeta`). `removeLibrary` still deletes `entries:<libId>` regardless. `RemoveLibraryConfirmModal` shows a keep/forget message based on the live setting (read fresh when the modal opens).
@@ -373,7 +376,7 @@ already in state (its row won't update; copy it), and pass rows only stable call
 **Progress bar:**
 - Thin bar shown in `LibraryCard` (below rating stars) and `LibraryDetailsRow` (2px line at row bottom). Toggled via `show-progress-bar` setting.
 - `totalPages?: number` persisted in `LibraryEntry` via `setTotalPages` in `libraryStore.ts`. Registered through an `onPagesLoaded(total)` callback: `LibraryView.handleOpen` creates it and passes it as third arg of `onOpen`; `App.tsx` calls it after `loadPages` (image formats) or forwards it to `<PDFReader>` as a prop (PDF format).
-- `currentPage` is **session-only** (not persisted in `LibraryEntry`). `LibraryView` batch-reads it from `.reading-progress.dat` via `getPageForPath` after each scan and stores it in a local `pageMap: Map<id, page>`. This means the displayed progress reflects the state at last scan, not real-time — it updates accurately on app restart or library rescan.
+- `currentPage` is **session-only** (not persisted in `LibraryEntry`). `LibraryView` batch-reads it from `.reading-progress.dat` via `getPageForPath` after each scan and stores it in a local `pageMap: Map<id, page>`. Pages read in this window show up on the re-scan when returning to the library; pages read in another one arrive live (see Multi-window).
 - The background page count (`bgScanQueue`) saves its results every `PAGE_COUNT_FLUSH_MS`, not per file: each save rewrites the whole library.
 - Progress capped at 99% while `readingState === "in_progress"`; shows 100% only when `readingState === "completed"`.
 
@@ -391,7 +394,7 @@ already in state (its row won't update; copy it), and pass rows only stable call
 and Enter (ignored with a selection, on a focused control, or while an `aria-modal` dialog / `role="menu"` is open;
 modal shells carry those attributes for this). Both are off when the target is a `start` in a folder with no AniList link
 (`isUntrackedStart`); the AniList panel's button has no such gate. It relies on `lastOpenedAt` being fresh, so the background re-scan
-merges `lastOpenedAt`/`totalPages` from the store into its live baseline (sibling nav and other windows only write
+merges `lastOpenedAt`/`totalPages` from the store into its live baseline (sibling nav only writes
 the store).
 
 **Selection:** `selectedIds` only ever holds listed entries: whatever the search, a filter or a library switch hides is
@@ -512,7 +515,7 @@ When the current file was opened from the library, sibling navigation keeps libr
 
 ### Open-in-new-window tracking
 
-The library context-menu "Open in new window" action calls `open_new_window` with the entry's `currentPath` **and** `libraryId`. On mount, the spawned window's startup effect reads the `PendingFile` from `take_window_file`; when `library_id` is present it resolves the entry via `getEntryByPath` and runs `startLibraryReadingSession(entry)` — the **same** disk-only bookkeeping as sibling navigation — so the comic is marked `in_progress`/`lastOpenedAt` on open, `totalPages` on load, and `completed` when finished. The `main` window picks these up on its next re-scan (the shared single-process store, see Multi-window). The window opens with `returnTo: "home"` (it's a standalone reader, not a library browser), so Ctrl+Arrow sibling nav **within** the spawned window does not track — consistent with the cross-window-reactivity limitation below.
+The library context-menu "Open in new window" action calls `open_new_window` with the entry's `currentPath` **and** `libraryId`. On mount, the spawned window's startup effect reads the `PendingFile` from `take_window_file`; when `library_id` is present it resolves the entry via `getEntryByPath` and runs `startLibraryReadingSession(entry)` — the **same** disk-only bookkeeping as sibling navigation — so the comic is marked `in_progress`/`lastOpenedAt` on open, `totalPages` on load, and `completed` when finished. The other windows show it live (see Multi-window). The window opens with `returnTo: "home"` (it's a standalone reader, not a library browser), so Ctrl+Arrow sibling nav **within** the spawned window does not track.
 
 ### System file associations
 
@@ -526,7 +529,13 @@ KReader runs as a **single process** with potentially multiple windows, via `tau
 - The NavBar "New window" button calls `open_new_window` to spawn a fresh window from inside the app. New windows inherit the `main` window's current inner size (and maximized state) via `create_reader_window`, falling back to `DEFAULT_WINDOW_WIDTH`/`DEFAULT_WINDOW_HEIGHT` (800×600) when `main` is gone.
 - Each window resolves which file to open on mount by calling `take_window_file` (keyed by its own window label), which returns a `PendingFile` (`{ path, library_id }`) — see the `PendingFiles` map in `lib.rs`. The `main` window's entry comes from the CLI argument (no `library_id`); the library "Open in new window" action seeds an entry that carries `library_id` (see Open-in-new-window tracking).
 - New windows use labels `reader-{n}` (monotonic `WindowCounter`). The capability in `capabilities/default.json` must cover them — its `windows` list includes both `"main"` and `"reader-*"`; without the glob, new windows would have no store/fs/dialog/core permissions.
-- **Not handled:** live cross-window reactivity. If two windows share the same library, an in-memory change in one (e.g. folder filter) is not pushed to the other until it rescans/reopens. Disk state stays consistent; only the live React state can be momentarily stale.
+- **Live library sync (`librarySync.ts`):** every write of entries goes through `mutateEntries`, whose `mutate` returns what changed (`EntriesChange`: patches, added, removed) next to the new list; it is broadcast to the other windows, which apply it to their rendered list. `savePage`, adding/removing a library and imports are announced too. Small patches, not Tauri's `store://change` event, because that one carries the whole library each time.
+  - Each write is stamped while it holds the store lock and a window skips fields it has written since, so a late message can't undo a newer value. Favorites, ratings and reading state are announced twice: before saving (so big libraries don't wait for the disk) and with the values finally stored, which the window that wrote them applies too. Changes still being saved (`unsavedPatchesRef`) stay on top.
+  - Changes received during a scan are applied again over its result, and those that move, add or remove files also repeat the scan (`fileChangesRef.count`).
+  - Menus and dialogs holding copies of entries close when another window moves or removes those files, or removes the open library (`closeDialogs`): acting on the old paths could hit the wrong files.
+  - Entries of other libraries take only the sticky metadata, since it belongs to the file.
+  - Each window keeps its own open library, search, filters, sort, selection and open file (the same file open twice never jumps page).
+- **Not handled:** settings, theme, recent files and AniList data are not pushed to windows already open.
 
 ## Reader keyboard shortcuts
 
