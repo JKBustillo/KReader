@@ -87,6 +87,8 @@ function TagEditor({
   };
 
   const [customTags, setCustomTags] = useState<Tag[]>(computeInitialTags);
+  // The chip shows the first entry's color, so picking that same one still has to reach the others.
+  const [pickedColorValues, setPickedColorValues] = useState<Set<string>>(new Set());
   const [input, setInput] = useState("");
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -136,10 +138,14 @@ function TagEditor({
   };
 
   const removeTag = (index: number) => {
+    const { value } = customTags[index];
+    setPickedColorValues((prev) => new Set([...prev].filter((v) => v !== value)));
     setCustomTags((prev) => prev.filter((_, i) => i !== index));
   };
 
   const updateColor = (index: number, color: string | undefined) => {
+    const { value } = customTags[index];
+    setPickedColorValues((prev) => new Set(prev).add(value));
     setCustomTags((prev) =>
       prev.map((t, i) => (i === index ? { ...t, color } : t))
     );
@@ -157,11 +163,19 @@ function TagEditor({
         (ct) => !initialTagValues.includes(ct.value),
       );
 
+      const recoloredTags = new Map(
+        customTags
+          .filter((ct) => pickedColorValues.has(ct.value))
+          .map((ct) => [ct.value, ct.color]),
+      );
+
       const updates = entries.map((entry) => ({
         id: entry.id,
         before: entry.customTags,
         after: [
-          ...entry.customTags.filter((t) => !removedValues.includes(t.value)),
+          ...entry.customTags
+            .filter((t) => !removedValues.includes(t.value))
+            .map((t) => recoloredTags.has(t.value) ? { ...t, color: recoloredTags.get(t.value) } : t),
           ...addedTags.filter((at) => !entry.customTags.some((t) => t.value === at.value)),
         ],
       }));
