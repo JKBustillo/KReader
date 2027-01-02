@@ -1,5 +1,6 @@
 import { Store } from "@tauri-apps/plugin-store";
 import type { ReadingState, Tag } from "../types/library";
+import { mergeTags, type TagUpdate } from "./mergeTags";
 import { withStoreLock } from "./storeLock";
 
 const STORE_FILE = ".entry-meta.dat";
@@ -82,6 +83,17 @@ export async function batchSetEntryMeta(updates: { id: string; meta: EntryMeta }
   if (updates.length === 0) return;
   await mutateMeta((all) => {
     for (const { id, meta } of updates) all[id] = { ...all[id], ...meta };
+    return all;
+  });
+}
+
+export async function batchUpdateMetaTags(updates: TagUpdate[]): Promise<void> {
+  if (updates.length === 0) return;
+  await mutateMeta((all) => {
+    for (const update of updates) {
+      const meta = all[update.id];
+      all[update.id] = { ...meta, customTags: mergeTags(update, meta?.customTags ?? update.before) };
+    }
     return all;
   });
 }

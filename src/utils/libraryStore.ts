@@ -1,7 +1,8 @@
 import { Store } from "@tauri-apps/plugin-store";
-import type { Library, LibraryEntry, ReadingState, Tag } from "../types/library";
+import type { Library, LibraryEntry, ReadingState } from "../types/library";
 import { normalizePath } from "./folderUtils";
-import { setEntryMetaFields, batchSetEntryMeta, getAllEntryMeta, replaceAllEntryMeta, type EntryMeta } from "./entryMetaStore";
+import { setEntryMetaFields, batchSetEntryMeta, batchUpdateMetaTags, getAllEntryMeta, replaceAllEntryMeta, type EntryMeta } from "./entryMetaStore";
+import type { TagUpdate } from "./mergeTags";
 import { migrateReadingProgress } from "./readingProgressStore";
 import { withStoreLock } from "./storeLock";
 import { getSeriesLinks, replaceSeriesLinks, type SeriesLink } from "./anilistStore";
@@ -65,11 +66,11 @@ export async function getEntryByPath(libraryId: string, path: string): Promise<L
  */
 function mutateEntries(
   libraryId: string,
-  mutate: (entries: LibraryEntry[]) => LibraryEntry[] | null,
+  mutate: (entries: LibraryEntry[]) => LibraryEntry[] | null | Promise<LibraryEntry[]>,
 ): Promise<void> {
   return withStoreLock(STORE_FILE, async () => {
     if (!(await getLibraries()).some((l) => l.id === libraryId)) return;
-    const next = mutate(await getEntries(libraryId));
+    const next = await mutate(await getEntries(libraryId));
     if (!next) return;
     const store = await getStore();
     await store.set(entriesKey(libraryId), next);
@@ -135,7 +136,7 @@ export async function relocateEntries(
   await applyEntryChanges(libraryId, moves.map(({ id, to }) => ({ id, patch: { currentPath: to } })));
 }
 
-// These four fields are "sticky to the file" — every write also mirrors into
+// These fields are "sticky to the file" — every write also mirrors into
 // entryMetaStore (keyed by entry id) so they survive a library delete + re-add.
 export const setFavorite = async (id: string, libraryId: string, value: boolean) => {
   await updateEntry(id, libraryId, { isFavorite: value });
@@ -145,11 +146,6 @@ export const setFavorite = async (id: string, libraryId: string, value: boolean)
 export const setReadingState = async (id: string, libraryId: string, state: ReadingState) => {
   await updateEntry(id, libraryId, { readingState: state });
   await setEntryMetaFields(id, { readingState: state });
-};
-
-export const setCustomTags = async (id: string, libraryId: string, tags: Tag[]) => {
-  await updateEntry(id, libraryId, { customTags: tags });
-  await setEntryMetaFields(id, { customTags: tags });
 };
 
 export const setRating = async (id: string, libraryId: string, rating: number | undefined) => {
@@ -212,10 +208,13 @@ export async function batchSetReadingState(libraryId: string, ids: string[], sta
   await batchSetEntryMeta(ids.map((id) => ({ id, meta: { readingState: state } })));
 }
 
-export async function batchSetCustomTags(
-  libraryId: string,
-  updates: { id: string; tags: Tag[] }[],
-): Promise<void> {
-  await applyEntryChanges(libraryId, updates.map(({ id, tags }) => ({ id, patch: { customTags: tags } })));
-  await batchSetEntryMeta(updates.map((u) => ({ id: u.id, meta: { customTags: u.tags } })));
+export async function batchUpdateCustomTags(libraryId: string, updates: TagUpdate[]): Promise<void> {
+  await batchUpdateMetaTags(updates);
+  const ids = new Set(updates.map((u) => u.id));
+  // The entries copy the merged tags instead of merging on their own: theirs may lag behind, as
+  // with a file tagged from another library. Read under the lock, so the last write has the latest.
+  await mutateEntries(libraryId, async (entries) => {
+    const meta = await getAllEntryMeta();
+    return entries.map((e) => (ids.has(e.id) ? { ...e, customTags: meta[e.id]?.customTags ?? [] } : e));
+  });
 }

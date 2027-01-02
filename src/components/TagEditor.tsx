@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LibraryEntry, Tag } from "../types/library";
+import type { TagUpdate } from "../utils/mergeTags";
 import ColorSwatch from "./ColorSwatch";
 
 const MAX_SUGGESTIONS = 5;
@@ -61,7 +62,7 @@ function TagEditor({
   onRecordRecent,
 }: {
   entries: LibraryEntry[];
-  onSave: (updates: { id: string; tags: Tag[] }[]) => void;
+  onSave: (updates: TagUpdate[]) => void;
   onClose: () => void;
   allTagValues?: string[];
   // Recently-assigned custom tag values (most recent first), shown as a
@@ -146,7 +147,7 @@ function TagEditor({
 
   const handleSave = () => {
     if (!isMulti) {
-      onSave([{ id: entries[0].id, tags: customTags }]);
+      onSave([{ id: entries[0].id, before: entries[0].customTags, after: customTags }]);
     } else {
       const initialTagValues = computeInitialTags().map((t) => t.value);
       const removedValues = initialTagValues.filter(
@@ -158,7 +159,8 @@ function TagEditor({
 
       const updates = entries.map((entry) => ({
         id: entry.id,
-        tags: [
+        before: entry.customTags,
+        after: [
           ...entry.customTags.filter((t) => !removedValues.includes(t.value)),
           ...addedTags.filter((at) => !entry.customTags.some((t) => t.value === at.value)),
         ],

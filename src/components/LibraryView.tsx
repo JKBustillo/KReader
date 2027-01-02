@@ -21,10 +21,11 @@ import {
   markOpened,
   setTotalPages,
   clearAllTotalPages,
-  batchSetCustomTags,
+  batchUpdateCustomTags,
   batchSetReadingState,
   type EntryMove,
 } from "../utils/libraryStore";
+import { mergeTags, type TagUpdate } from "../utils/mergeTags";
 import { getEntryMetaMap, backfillEntryMeta, deleteEntryMeta, renameEntryMeta, type EntryMeta } from "../utils/entryMetaStore";
 import { countPages } from "../utils/countPages";
 import { clearThumbnailDiskCache } from "../utils/thumbnails";
@@ -62,12 +63,13 @@ type ContextMenuState = {
   entries: LibraryEntry[];
 };
 
-type EntryPatches = Map<string, Partial<LibraryEntry>>;
+type EntryPatch = Partial<LibraryEntry> | ((entry: LibraryEntry) => Partial<LibraryEntry>);
+type EntryPatches = Map<string, EntryPatch>;
 
 const patchEntries = (entries: LibraryEntry[], patches: EntryPatches) =>
   entries.map((e) => {
     const patch = patches.get(e.id);
-    return patch ? { ...e, ...patch } : e;
+    return patch ? { ...e, ...(typeof patch === "function" ? patch(e) : patch) } : e;
   });
 
 // Session-only tag filter — survives LibraryView unmount (reader open/close)
@@ -1169,17 +1171,17 @@ function LibraryView({
 
   // Persist a batch of per-entry customTags updates. Shared by the per-entry TagEditor and the
   // library-wide TagManager (rename/recolor/delete).
-  const persistCustomTagUpdates = useCallback(async (updates: { id: string; tags: Tag[] }[]) => {
+  const persistCustomTagUpdates = useCallback(async (updates: TagUpdate[]) => {
     if (updates.length === 0) return;
     const firstEntry = entriesRef.current.find((e) => e.id === updates[0].id);
     if (!firstEntry) return;
     await applyAndSave(
-      new Map(updates.map(({ id, tags }) => [id, { customTags: tags }])),
-      () => batchSetCustomTags(firstEntry.libraryId, updates),
+      new Map(updates.map((u) => [u.id, (e: LibraryEntry) => ({ customTags: mergeTags(u, e.customTags) })])),
+      () => batchUpdateCustomTags(firstEntry.libraryId, updates),
     );
   }, [applyAndSave]);
 
-  const handleTagSave = useCallback(async (updates: { id: string; tags: Tag[] }[]) => {
+  const handleTagSave = useCallback(async (updates: TagUpdate[]) => {
     await persistCustomTagUpdates(updates);
   }, [persistCustomTagUpdates]);
 
@@ -1200,7 +1202,7 @@ function LibraryView({
         for (const t of renamed) {
           if (!seen.has(t.value)) { seen.add(t.value); tags.push(t); }
         }
-        return { id: e.id, tags };
+        return { id: e.id, before: e.customTags, after: tags };
       });
     // The filter follows in the same render, or the list would empty (and drop the selection) until the save ends.
     const saved = persistCustomTagUpdates(updates);
@@ -1223,7 +1225,8 @@ function LibraryView({
       .filter((e) => e.customTags.some((t) => t.value === value))
       .map((e) => ({
         id: e.id,
-        tags: e.customTags.map((t) => t.value === value ? { ...t, color } : t),
+        before: e.customTags,
+        after: e.customTags.map((t) => t.value === value ? { ...t, color } : t),
       }));
     await persistCustomTagUpdates(updates);
   }, [persistCustomTagUpdates]);
@@ -1232,7 +1235,7 @@ function LibraryView({
   const handleDeleteTag = useCallback(async (value: string) => {
     const updates = entriesRef.current
       .filter((e) => e.customTags.some((t) => t.value === value))
-      .map((e) => ({ id: e.id, tags: e.customTags.filter((t) => t.value !== value) }));
+      .map((e) => ({ id: e.id, before: e.customTags, after: e.customTags.filter((t) => t.value !== value) }));
     const saved = persistCustomTagUpdates(updates);
     setSelectedTags((prev) => {
       if (!prev.has(value)) return prev;
